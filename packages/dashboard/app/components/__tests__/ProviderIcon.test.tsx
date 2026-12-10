@@ -47,6 +47,13 @@ function isNonCpuMark(svg: SVGElement): boolean {
 }
 
 describe("ProviderIcon", () => {
+  it("renders Nodecode brand icon for nodecode provider", () => {
+    render(<ProviderIcon provider="nodecode" />);
+    const svg = screen.getByTestId("nodecode-icon");
+    expect(svg).toBeDefined();
+    expect(isNonCpuMark(svg as unknown as SVGElement)).toBe(true);
+  });
+
   it("renders OpenAI brand icon for openai-codex provider", () => {
     render(<ProviderIcon provider="openai-codex" />);
     expect(screen.getByTestId("openai-icon")).toBeInTheDocument();

@@ -193,6 +193,16 @@ function getProviderInfoMap(t: (key: string, defaultValue: string) => string): R
         usageDescription: t("setup.apiKeyUsage.orcarouter", "Routes to multiple AI model providers through a single key"),
       },
     },
+    nodecode: {
+      description: t("setup.providerDesc.nodecode", "Nodecode - European zero-data-retention API hosting Cyber v1"),
+      apiKeyInfo: {
+        fieldLabel: t("setup.apiKeyLabel.nodecode", "Nodecode API Key"),
+        setupInstructions: t("setup.apiKeySetup.nodecode", "Create an API key from your Nodecode account keys page."),
+        dashboardUrl: "https://nodecode.ai/docs/cyber",
+        inputPlaceholder: "sk-nc-...",
+        usageDescription: t("setup.apiKeyUsage.nodecode", "Used for Nodecode Cyber v1 and chat models in task execution and planning"),
+      },
+    },
   };
 }
 
@@ -207,6 +217,7 @@ const PROVIDER_KEY_HINTS: Record<string, {
   "openai-codex": { pattern: /^sk-/, hint: "Starts with sk-", example: "sk-..." },
   openrouter: { pattern: /^sk-or-/, hint: "Starts with sk-or-", example: "sk-or-v1-..." },
   orcarouter: { pattern: /^sk-orca-/, hint: "Starts with sk-orca-", example: "sk-orca-..." },
+  nodecode: { pattern: /^sk-nc-/, hint: "Starts with sk-nc-", example: "sk-nc-..." },
   google: { pattern: /^AIza/, hint: "Starts with AIza", example: "AIza..." },
   gemini: { pattern: /^AIza/, hint: "Starts with AIza", example: "AIza..." },
   minimax: { pattern: /^.{8,}$/, hint: "At least 8 characters", example: "..." },
@@ -231,6 +242,7 @@ const PROVIDER_DISPLAY_NAMES: Record<string, string> = {
   "openai-codex": "OpenAI Codex",
   openrouter: "OpenRouter",
   orcarouter: "OrcaRouter",
+  nodecode: "Nodecode",
   google: "Google",
   gemini: "Gemini",
   minimax: "MiniMax",
@@ -286,7 +298,7 @@ Keep Anthropic subscription OAuth and raw Anthropic API-key auth as separate fir
 FNXC:Onboarding 2026-07-18-03:40:
 The OpenAI Codex subscription card belongs in quick start (it was buried in Advanced), placed directly AFTER the Anthropic subscription and BEFORE the API-key options — subscription sign-ins are the primary first-run path, keys are the fallback.
 */
-const QUICK_START_PROVIDER_IDS = ["anthropic-subscription", "openai-codex", "anthropic-api-key", "anthropic", "openai", "google", "gemini", "openrouter", "orcarouter", "ollama"] as const;
+const QUICK_START_PROVIDER_IDS = ["anthropic-subscription", "openai-codex", "anthropic-api-key", "anthropic", "openai", "google", "gemini", "openrouter", "orcarouter", "nodecode", "ollama"] as const;
 
 const ONBOARDING_CURATED_PROVIDER_FAMILY_ORDER = [
   "anthropic",
@@ -298,6 +310,7 @@ const ONBOARDING_CURATED_PROVIDER_FAMILY_ORDER = [
   "openai-codex",
   "openrouter",
   "orcarouter",
+  "nodecode",
   "gemini",
   "minimax",
   "kimi",

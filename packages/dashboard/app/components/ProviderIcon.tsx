@@ -623,6 +623,34 @@ function OrcaRouterIcon({ size, color, label = "OrcaRouter" }: { size: number; c
   );
 }
 
+/*
+FNXC:NodecodeProvider 2026-12-10-11:00:
+Nodecode brand mark - a minimalist geometric N-node glyph in a 24x24 frame that
+stays legible at compact model-picker and onboarding card sizes.
+*/
+function NodecodeIcon({ size, color, label = "Nodecode" }: { size: number; color: string; label?: string }) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      fill="none"
+      xmlns="http://www.w3.org/2000/svg"
+      data-testid="nodecode-icon"
+      aria-label={label}
+    >
+      <rect x="3" y="3" width="18" height="18" rx="4" stroke={color} strokeWidth="2" />
+      <path
+        d="M8 16V8l8 8V8"
+        stroke={color}
+        strokeWidth="2.2"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
+
 // GitHub logo (Octocat mark) from SimpleIcons.
 function GitHubIcon({ size, color, label = "GitHub" }: { size: number; color: string; label?: string }) {
   return (
@@ -913,6 +941,8 @@ const providerConfig: Record<
   openrouter: { component: OpenRouterIcon, color: "var(--provider-openrouter)" },
   // OrcaRouter is a named gateway provider in the auth catalog and onboarding.
   orcarouter: { component: OrcaRouterIcon, color: "var(--provider-orcarouter)" },
+  // FNXC:NodecodeProvider 2026-12-10-11:00: Nodecode is a named API-key provider in the auth catalog and onboarding.
+  nodecode: { component: NodecodeIcon, color: "var(--provider-nodecode)" },
   /*
   FNXC:ProviderIcon 2026-07-22-12:00:
   FN-8488 makes every static Authentication catalog ID resolve through a branded ProviderIcon entry. Brave Search and Tavily are API-key catalog providers, not custom provider names, so they must never reach the unknown Cpu fallback.
