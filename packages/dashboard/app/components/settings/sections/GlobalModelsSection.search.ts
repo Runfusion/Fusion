@@ -45,6 +45,16 @@ export const globalModelsSearchEntries: SettingsSearchEntry[] = [
   },
   {
     sectionId: "global-models",
+    key: "nodecodeModelSync",
+    labelKey: "settings.globalModels.syncNodecodeModelListAtStartup",
+    labelFallback: " Sync Nodecode model list at startup ",
+    helpKey: "settings.globalModels.whenEnabledStartupFetchesTheLatestNodecodeModels",
+    helpFallback:
+      " When enabled, startup fetches the latest available chat models from the Nodecode API so model pickers include the Nodecode catalog. Default: enabled. ",
+    keywords: ["refresh", "boot", "cyber"],
+  },
+  {
+    sectionId: "global-models",
     key: "openrouterAppAttribution.referer",
     labelKey: "settings.globalModels.openRouterHTTPReferer",
     labelFallback: "OpenRouter HTTP-Referer",

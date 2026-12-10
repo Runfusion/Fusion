@@ -6,6 +6,9 @@ const OPENROUTER_DEFAULT_REFERER = "https://runfusion.ai";
 const OPENROUTER_DEFAULT_TITLE = "Fusion";
 const ORCAROUTER_MODELS_URL = "https://api.orcarouter.ai/v1/models";
 const ORCAROUTER_DEFAULT_BASE_URL = "https://api.orcarouter.ai/v1";
+const NODECODE_MODELS_URL = "https://api.nodecode.ai/v1/models";
+const NODECODE_DEFAULT_BASE_URL = "https://api.nodecode.ai/v1";
+const NODECODE_MODELS_TIMEOUT_MS = 10_000;
 const OPENCODE_MODELS_TIMEOUT_MS = 15_000;
 
 type ModelConfig = {
@@ -55,6 +58,7 @@ interface OpenRouterProviderPreferences {
 interface SettingsLike {
   openrouterModelSync?: boolean;
   orcarouterModelSync?: boolean;
+  nodecodeModelSync?: boolean;
   opencodeGoModelSync?: boolean;
   openrouterAppAttribution?: { referer?: string; title?: string };
   openrouterModelFilters?: OpenRouterModelFilters;
@@ -255,6 +259,141 @@ async function syncOrcaRouterModels(options: StartupSyncOptions): Promise<void> 
   log("orcarouter", `Synced ${models.length} models from OrcaRouter API`);
 }
 
+type NodecodeCatalogEntry = {
+  id: string;
+  name?: string;
+  kind?: string;
+  context_length?: number | null;
+  max_output_tokens?: number | null;
+  top_provider?: { max_completion_tokens?: number };
+  pricing?: {
+    input_per_million?: number | string;
+    output_per_million?: number | string;
+    cached_input_per_million?: number | string;
+    cache_write_per_million?: number | string;
+    prompt?: string;
+    completion?: string;
+    input_cache_read?: string;
+    input_cache_write?: string;
+  };
+  architecture?: { modality?: string; input_modalities?: string[] };
+};
+
+function parsePerMillionCost(perMillion?: number | string, perToken?: string): number {
+  if (typeof perMillion === "number" && Number.isFinite(perMillion)) {
+    return perMillion;
+  }
+  if (typeof perMillion === "string" && perMillion.trim() !== "") {
+    const parsed = Number.parseFloat(perMillion);
+    if (Number.isFinite(parsed)) {
+      return parsed;
+    }
+  }
+  return parseCost(perToken);
+}
+
+/*
+FNXC:NodecodeProvider 2026-12-10-11:00:
+Fusion ships Nodecode as a named OpenAI-compatible provider, mirroring the
+OrcaRouter startup catalog-sync pattern. Nodecode exposes a public `/v1/models`
+catalog that includes both `kind: "chat"` models (such as `nodecode-cyber-v1`)
+and non-chat entries (`kind: "image"` with null token limits), plus per-million
+pricing fields on unauthenticated responses. Filtering to chat rows avoids
+registering image-only endpoints in chat model pickers. Requests carry a bounded
+AbortController deadline covering both headers and JSON body read so a stalled
+response cannot block subsequent startup syncs, and an authenticated request
+that returns a non-OK status falls back to the public catalog.
+*/
+export function toNodecodeModels(json: { data?: NodecodeCatalogEntry[] }): ModelConfig[] {
+  return (json.data || [])
+    .filter((model) => {
+      if (!model || typeof model.id !== "string" || model.id.trim() === "") {
+        return false;
+      }
+      if (typeof model.kind === "string" && model.kind.toLowerCase() !== "chat") {
+        return false;
+      }
+      return true;
+    })
+    .map((model) => {
+      const id = model.id.toLowerCase();
+      const name = (model.name || "").toLowerCase();
+      const reasoning = id === "nodecode-cyber-v1"
+        || id.includes(":thinking")
+        || id.includes("reasoner")
+        || name.includes("thinking")
+        || name.includes("reasoner");
+      const hasVision = model.architecture?.input_modalities?.includes("image")
+        ?? model.architecture?.modality?.includes("multimodal")
+        ?? (id === "nodecode-cyber-v1");
+
+      return {
+        id: model.id,
+        name: model.name || model.id,
+        reasoning,
+        input: hasVision ? ["text", "image"] : ["text"],
+        cost: {
+          input: parsePerMillionCost(model.pricing?.input_per_million, model.pricing?.prompt),
+          output: parsePerMillionCost(model.pricing?.output_per_million, model.pricing?.completion),
+          cacheRead: parsePerMillionCost(model.pricing?.cached_input_per_million, model.pricing?.input_cache_read),
+          cacheWrite: parsePerMillionCost(model.pricing?.cache_write_per_million, model.pricing?.input_cache_write),
+        },
+        contextWindow: typeof model.context_length === "number" && model.context_length > 0
+          ? model.context_length
+          : 128000,
+        maxTokens: typeof model.max_output_tokens === "number" && model.max_output_tokens > 0
+          ? model.max_output_tokens
+          : (model.top_provider?.max_completion_tokens || 16384),
+      };
+    });
+}
+
+async function fetchNodecodeCatalog(
+  headers: Record<string, string>,
+): Promise<{ ok: boolean; status: number; json?: { data?: NodecodeCatalogEntry[] } }> {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), NODECODE_MODELS_TIMEOUT_MS);
+  try {
+    const response = await fetch(NODECODE_MODELS_URL, { headers, signal: controller.signal });
+    if (!response.ok) {
+      return { ok: false, status: response.status };
+    }
+    const json = await response.json() as { data?: NodecodeCatalogEntry[] };
+    return { ok: true, status: response.status, json };
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
+async function syncNodecodeModels(options: StartupSyncOptions): Promise<void> {
+  const { authStorage, modelRegistry, log } = options;
+  const apiKey = await authStorage.getApiKey("nodecode");
+  const headers: Record<string, string> = {};
+  if (apiKey) {
+    headers.Authorization = `Bearer ${apiKey}`;
+  }
+
+  let result = await fetchNodecodeCatalog(headers);
+  if (!result.ok && apiKey) {
+    log("nodecode", `Nodecode authenticated /models returned HTTP ${result.status}; falling back to public catalog`);
+    result = await fetchNodecodeCatalog({});
+  }
+
+  if (!result.ok || !result.json) {
+    log("nodecode", `Failed to sync models: HTTP ${result.status}`);
+    return;
+  }
+
+  const models = toNodecodeModels(result.json);
+  modelRegistry.registerProvider("nodecode", {
+    baseUrl: NODECODE_DEFAULT_BASE_URL,
+    apiKey: "NODECODE_API_KEY",
+    api: "openai-completions",
+    models,
+  });
+  log("nodecode", `Synced ${models.length} models from Nodecode API`);
+}
+
 export function normalizeOpencodeGoModel(modelId: string): ModelConfig {
   const trimmed = modelId.trim();
   // Strip the provider prefix (opencode/ or opencode-go/) — the Pi SDK
@@ -388,6 +527,15 @@ export async function syncStartupModels(options: StartupSyncOptions): Promise<vo
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       options.log("orcarouter", `Failed to sync models: ${message}`);
+    }
+  }
+
+  if (settings.nodecodeModelSync !== false) {
+    try {
+      await syncNodecodeModels(options);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      options.log("nodecode", `Failed to sync models: ${message}`);
     }
   }
 

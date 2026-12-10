@@ -9,7 +9,7 @@ vi.mock("node:child_process", () => ({
   spawn: mockSpawn,
 }));
 
-import { normalizeOpencodeGoModel, parseOpencodeModelsOutput, refreshOpencodeGoModels, syncStartupModels } from "../startup-model-sync.js";
+import { normalizeOpencodeGoModel, parseOpencodeModelsOutput, refreshOpencodeGoModels, syncStartupModels, toNodecodeModels } from "../startup-model-sync.js";
 
 type MockProcess = EventEmitter & {
   stdout: EventEmitter;
@@ -39,9 +39,10 @@ describe("startup-model-sync", () => {
         json: vi.fn().mockResolvedValue(response.body ?? { data: [] }),
       });
     }
-    // OrcaRouter sync runs alongside OpenRouter by default; give it a benign
-    // catalog response so OpenRouter-focused tests do not consume an undefined mock.
-    fetchMock.mockResolvedValueOnce({
+    // FNXC:ModelSync 2026-12-10-11:00: OrcaRouter and Nodecode syncs run
+    // alongside OpenRouter by default; give trailing calls a benign empty
+    // catalog response so single-provider tests do not consume undefined mocks.
+    fetchMock.mockResolvedValue({
       ok: true,
       status: 200,
       json: vi.fn().mockResolvedValue({ data: [] }),
@@ -95,7 +96,7 @@ describe("startup-model-sync", () => {
     const registerProvider = vi.fn();
 
     await syncStartupModels({
-      getSettings: vi.fn().mockResolvedValue({ openrouterModelSync: false, opencodeGoModelSync: false, orcarouterModelSync: false }),
+      getSettings: vi.fn().mockResolvedValue({ openrouterModelSync: false, opencodeGoModelSync: false, orcarouterModelSync: false, nodecodeModelSync: false }),
       authStorage: { getApiKey: vi.fn() },
       modelRegistry: { registerProvider },
       log: vi.fn(),
@@ -152,6 +153,178 @@ describe("startup-model-sync", () => {
     const orcaCall = calls.find(([url]) => String(url).includes("api.orcarouter.ai"))!;
     expect(orcaCall?.[1]).toEqual({
       headers: { Authorization: "Bearer sk-orca-secret" },
+    });
+  });
+
+  it("syncs Nodecode chat models, excludes non-chat models, and passes an abort signal", async () => {
+    const fetchMock = vi.fn().mockResolvedValueOnce({
+      ok: true,
+      status: 200,
+      json: vi.fn().mockResolvedValue({
+        data: [
+          {
+            id: "nodecode-cyber-v1",
+            name: "Cyber v1 (security model)",
+            kind: "chat",
+            context_length: 1048576,
+            max_output_tokens: 131072,
+            pricing: {
+              input_per_million: 0.33,
+              cached_input_per_million: 0.009,
+              output_per_million: 1.32,
+            },
+          },
+          {
+            id: "nodecode-decide-v1",
+            name: "Decide v1 (classifier model)",
+            kind: "chat",
+            context_length: 32768,
+            max_output_tokens: 8192,
+            pricing: {
+              input_per_million: 0.04,
+              cached_input_per_million: 0.04,
+              output_per_million: 0.0,
+            },
+          },
+          {
+            id: "nodecode-image-v1",
+            name: "Image v1 (image model)",
+            kind: "image",
+            context_length: null,
+            max_output_tokens: null,
+          },
+        ],
+      }),
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const registerProvider = vi.fn();
+    const log = vi.fn();
+    await syncStartupModels({
+      getSettings: vi.fn().mockResolvedValue({
+        openrouterModelSync: false,
+        orcarouterModelSync: false,
+        nodecodeModelSync: true,
+        opencodeGoModelSync: false,
+      }),
+      authStorage: { getApiKey: vi.fn().mockResolvedValue(undefined) },
+      modelRegistry: { registerProvider },
+      log,
+    });
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      "https://api.nodecode.ai/v1/models",
+      expect.objectContaining({
+        headers: {},
+        signal: expect.any(AbortSignal),
+      }),
+    );
+    expect(registerProvider).toHaveBeenCalledWith("nodecode", {
+      baseUrl: "https://api.nodecode.ai/v1",
+      apiKey: "NODECODE_API_KEY",
+      api: "openai-completions",
+      models: [
+        {
+          id: "nodecode-cyber-v1",
+          name: "Cyber v1 (security model)",
+          reasoning: true,
+          input: ["text", "image"],
+          cost: { input: 0.33, output: 1.32, cacheRead: 0.009, cacheWrite: 0 },
+          contextWindow: 1048576,
+          maxTokens: 131072,
+        },
+        {
+          id: "nodecode-decide-v1",
+          name: "Decide v1 (classifier model)",
+          reasoning: false,
+          input: ["text"],
+          cost: { input: 0.04, output: 0, cacheRead: 0.04, cacheWrite: 0 },
+          contextWindow: 32768,
+          maxTokens: 8192,
+        },
+      ],
+    });
+    expect(log).toHaveBeenCalledWith("nodecode", expect.stringContaining("Synced 2 models"));
+  });
+
+  it("sends Nodecode bearer token when stored and falls back to public catalog on HTTP 401", async () => {
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce({
+        ok: false,
+        status: 401,
+        json: vi.fn().mockResolvedValue({ error: { code: "invalid_api_key" } }),
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        json: vi.fn().mockResolvedValue({
+          data: [
+            {
+              id: "nodecode-cyber-v1",
+              name: "Cyber v1 (security model)",
+              kind: "chat",
+              context_length: 1048576,
+              max_output_tokens: 131072,
+            },
+          ],
+        }),
+      });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const registerProvider = vi.fn();
+    const log = vi.fn();
+    const fixtureToken = ["test", "nodecode", "token"].join("-");
+    await syncStartupModels({
+      getSettings: vi.fn().mockResolvedValue({
+        openrouterModelSync: false,
+        orcarouterModelSync: false,
+        nodecodeModelSync: true,
+        opencodeGoModelSync: false,
+      }),
+      authStorage: { getApiKey: vi.fn().mockResolvedValue(fixtureToken) },
+      modelRegistry: { registerProvider },
+      log,
+    });
+
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      1,
+      "https://api.nodecode.ai/v1/models",
+      expect.objectContaining({
+        headers: { Authorization: `Bearer ${fixtureToken}` },
+        signal: expect.any(AbortSignal),
+      }),
+    );
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      2,
+      "https://api.nodecode.ai/v1/models",
+      expect.objectContaining({
+        headers: {},
+        signal: expect.any(AbortSignal),
+      }),
+    );
+    expect(log).toHaveBeenCalledWith("nodecode", expect.stringContaining("HTTP 401"));
+    expect(registerProvider).toHaveBeenCalledWith("nodecode", expect.objectContaining({
+      baseUrl: "https://api.nodecode.ai/v1",
+      models: [expect.objectContaining({ id: "nodecode-cyber-v1", contextWindow: 1048576, maxTokens: 131072 })],
+    }));
+  });
+
+  it("handles missing pricing fields on authenticated Nodecode model responses", () => {
+    const models = toNodecodeModels({
+      data: [
+        { id: "nodecode-cyber-v1", kind: "chat", context_length: 1048576, max_output_tokens: 131072 },
+        { id: "nodecode-image-v1", kind: "image", context_length: null, max_output_tokens: null },
+      ],
+    });
+    expect(models).toHaveLength(1);
+    expect(models[0]).toEqual({
+      id: "nodecode-cyber-v1",
+      name: "nodecode-cyber-v1",
+      reasoning: true,
+      input: ["text", "image"],
+      cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+      contextWindow: 1048576,
+      maxTokens: 131072,
     });
   });
 

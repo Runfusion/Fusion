@@ -69,6 +69,9 @@ export function inferProviderIconKey(modelOrProviderName: string): string {
   if (normalized.includes("orcarouter")) {
     return "orcarouter";
   }
+  if (normalized.includes("nodecode")) {
+    return "nodecode";
+  }
   if (normalized.includes("copilot") || normalized === "github copilot") {
     return "github-copilot";
   }

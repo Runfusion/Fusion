@@ -565,6 +565,10 @@ export interface GlobalSettings {
    *  `https://api.orcarouter.ai/v1/models` into model pickers so operators can
    *  select OrcaRouter-hosted models by name. Default: true. */
   orcarouterModelSync?: boolean;
+  /** When true (default), startup syncs the Nodecode chat model catalog from
+   *  `https://api.nodecode.ai/v1/models` into model pickers so operators can
+   *  select Nodecode models such as `nodecode-cyber-v1` by name. Default: true. */
+  nodecodeModelSync?: boolean;
   /** When true (default), checks npm for new versions of @runfusion/fusion and
    *  shows update notices in the CLI and dashboard. The actual cadence is
    *  governed by `updateCheckFrequency`. Disabled = no automatic checks at all. */
