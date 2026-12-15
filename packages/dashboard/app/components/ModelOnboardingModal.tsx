@@ -198,7 +198,7 @@ function getProviderInfoMap(t: (key: string, defaultValue: string) => string): R
       apiKeyInfo: {
         fieldLabel: t("setup.apiKeyLabel.atlascloud", "Atlas Cloud API Key"),
         setupInstructions: t("setup.apiKeySetup.atlascloud", "Create an API key from the Atlas Cloud console."),
-        dashboardUrl: "https://console.atlascloud.ai/api-keys",
+        dashboardUrl: "https://console.atlascloud.ai/api-keys?utm_source=github&utm_medium=link&utm_campaign=Fusion",
         inputPlaceholder: "apikey-...",
         usageDescription: t("setup.apiKeyUsage.atlascloud", "Routes to multiple AI model providers through a single key"),
       },
