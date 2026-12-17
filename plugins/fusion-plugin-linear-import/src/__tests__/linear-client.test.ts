@@ -33,10 +33,14 @@ describe("LinearClient", () => {
     expect(result.issues).toHaveLength(1);
     const body = JSON.parse(String((fetchImpl as any).mock.calls[0][1].body));
     expect(body.variables.first).toBe(50);
-    expect(body.variables.filter.and).toEqual(expect.arrayContaining([
-      { state: { type: { eq: "active" } } },
-      { assignee: { id: { eq: "user-1" } } },
-    ]));
+    expect(body.variables.filter).toEqual({
+      and: [
+        { team: { key: { eqIgnoreCase: "ENG" } } },
+        { assignee: { id: { eq: "user-1" } } },
+        { state: { type: { in: ["unstarted", "started"] } } },
+        { or: [{ title: { containsIgnoreCase: "bug" } }, { description: { containsIgnoreCase: "bug" } }] },
+      ],
+    });
   });
 
   it("follows cursor pagination within bounds", async () => {
@@ -75,7 +79,18 @@ describe("Linear query helpers", () => {
     expect(clampLinearLimit(999)).toBe(100);
   });
 
-  it("omits all-state filters", () => {
-    expect(buildLinearIssueFilter({ state: "all" })).toBeUndefined();
+  it("finds an exact issue identifier within the configured team and state", () => {
+    const teamId = "93d785d0-52db-4ac7-920a-7e2466eba4d0";
+    expect(buildLinearIssueFilter({ teamKey: teamId, query: " eng-42 ", state: "started" })).toEqual({
+      and: [
+        { team: { id: { eq: teamId } } },
+        { state: { type: { eq: "started" } } },
+        { team: { key: { eqIgnoreCase: "eng" } }, number: { eq: 42 } },
+      ],
+    });
+  });
+
+  it("omits the state and search filters when browsing all issues with a blank search", () => {
+    expect(buildLinearIssueFilter({ state: "all", query: " " })).toBeUndefined();
   });
 });

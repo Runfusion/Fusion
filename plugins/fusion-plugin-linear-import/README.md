@@ -15,9 +15,9 @@ The API key is a plugin `password` setting. Fusion uses it only for HTTPS GraphQ
 
 The dashboard view, routes, and tools share the same filters:
 
-- `query` — matches issue title, description, or identifier.
+- `query` — searches titles and descriptions. To find an issue by identifier, enter the full identifier, such as `ENG-123`.
 - `teamKey` / `teamId` — Linear team key or UUID.
-- `state` — `active`, `backlog`, `started`, `unstarted`, `completed`, `canceled`, or `all`.
+- `state` — `active` (unstarted or started), `backlog`, `started`, `unstarted`, `completed`, `canceled`, or `all`.
 - `assigneeId` — Linear user UUID.
 - `limit` — bounded to 1–100 issues.
 - `after` — optional Linear pagination cursor for browse calls.

@@ -82,18 +82,29 @@ function mapFetchError(error: unknown): LinearApiError {
 
 export function buildLinearIssueFilter(options: LinearIssueListOptions): Record<string, unknown> | undefined {
   const and: Record<string, unknown>[] = [];
-  if (options.teamKey?.trim()) {
-    and.push({ team: { or: [{ key: { eqIgnoreCase: options.teamKey.trim() } }, { id: { eq: options.teamKey.trim() } }] } });
+  const team = options.teamKey?.trim();
+  if (team) {
+    const isUuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(team);
+    and.push({ team: isUuid ? { id: { eq: team } } : { key: { eqIgnoreCase: team } } });
   }
-  if (options.assigneeId?.trim()) {
-    and.push({ assignee: { id: { eq: options.assigneeId.trim() } } });
+  const assignee = options.assigneeId?.trim();
+  if (assignee) {
+    and.push({ assignee: { id: { eq: assignee } } });
   }
-  if (options.state && options.state !== "all") {
+  if (options.state === "active") {
+    and.push({ state: { type: { in: ["unstarted", "started"] } } });
+  } else if (options.state && options.state !== "all") {
     and.push({ state: { type: { eq: options.state } } });
   }
-  if (options.query?.trim()) {
-    const q = options.query.trim();
-    and.push({ or: [{ title: { containsIgnoreCase: q } }, { description: { containsIgnoreCase: q } }, { identifier: { containsIgnoreCase: q } }] });
+  const query = options.query?.trim();
+  if (query) {
+    const identifier = /^([a-z0-9]+)-([1-9]\d*)$/i.exec(query);
+    const issueNumber = Number(identifier?.[2]);
+    if (identifier && Number.isSafeInteger(issueNumber)) {
+      and.push({ team: { key: { eqIgnoreCase: identifier[1] } }, number: { eq: issueNumber } });
+    } else {
+      and.push({ or: [{ title: { containsIgnoreCase: query } }, { description: { containsIgnoreCase: query } }] });
+    }
   }
   return and.length > 0 ? { and } : undefined;
 }
