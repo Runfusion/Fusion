@@ -85,7 +85,14 @@ async function bounceWithCapacityRetry(
 
   const attempt = async (attemptNumber: number, delayMs: number, chainHandle: RerunTimer): Promise<void> => {
     if (attemptNumber > 1) {
-      const pauseLabel = await deps.getExecutionPauseLabel();
+      let pauseLabel: string | null;
+      try {
+        pauseLabel = await deps.getExecutionPauseLabel();
+      } catch (err: unknown) {
+        executorLog.error(`${taskId}: workflow rerun capacity retry could not read the pause state: ${err instanceof Error ? err.message : String(err)}`);
+        releaseChain(chainHandle);
+        return;
+      }
       if (pauseLabel) {
         executorLog.log(`${taskId}: workflow rerun capacity retry skipped — ${pauseLabel} active`);
         releaseChain(chainHandle);
@@ -225,40 +232,40 @@ export function scheduleWorkflowRerun(
       }
     };
 
-    const pauseLabel = await deps.getExecutionPauseLabel();
-    if (pauseLabel) {
-      executorLog.log(`${taskId}: workflow rerun watchdog skipped — ${pauseLabel} active`);
-      releaseChain();
-      return;
-    }
-
-    let currentTask: Task | null = null;
     try {
-      currentTask = await deps.store.getTask(taskId);
-    } catch (err: unknown) {
-      const errorMessage = err instanceof Error ? err.message : String(err);
-      executorLog.warn(`${taskId}: workflow rerun watchdog could not read latest task state: ${errorMessage}`);
-      releaseChain();
-      return;
-    }
+      const pauseLabel = await deps.getExecutionPauseLabel();
+      if (pauseLabel) {
+        executorLog.log(`${taskId}: workflow rerun watchdog skipped — ${pauseLabel} active`);
+        releaseChain();
+        return;
+      }
 
-    if (!currentTask || currentTask.paused
-      || currentTask.column === (await deps.resolveResumeLanes(taskId)).wip) {
-      releaseChain();
-      return;
-    }
+      let currentTask: Task | null = null;
+      try {
+        currentTask = await deps.store.getTask(taskId);
+      } catch (err: unknown) {
+        const errorMessage = err instanceof Error ? err.message : String(err);
+        executorLog.warn(`${taskId}: workflow rerun watchdog could not read latest task state: ${errorMessage}`);
+        releaseChain();
+        return;
+      }
 
-    executorLog.warn(
-      `${taskId}: workflow rerun watchdog fired after ${deps.workflowRerunWatchdogMs / 1000}s ` +
-      `— task is still ${currentTask.column}; retrying handoff`,
-    );
-    await deps.store.logEntry(
-      taskId,
-      `Watchdog: workflow rerun handoff stalled for ${deps.workflowRerunWatchdogMs / 1000}s ` +
-      `(still ${currentTask.column}) — retrying`,
-    ).catch(() => undefined);
+      if (!currentTask || currentTask.paused
+        || currentTask.column === (await deps.resolveResumeLanes(taskId)).wip) {
+        releaseChain();
+        return;
+      }
 
-    try {
+      executorLog.warn(
+        `${taskId}: workflow rerun watchdog fired after ${deps.workflowRerunWatchdogMs / 1000}s ` +
+        `— task is still ${currentTask.column}; retrying handoff`,
+      );
+      await deps.store.logEntry(
+        taskId,
+        `Watchdog: workflow rerun handoff stalled for ${deps.workflowRerunWatchdogMs / 1000}s ` +
+        `(still ${currentTask.column}) — retrying`,
+      ).catch(() => undefined);
+
       await bounceWithCapacityRetry(deps, {
         taskId,
         worktreePath,
@@ -269,8 +276,10 @@ export function scheduleWorkflowRerun(
         expectedColumn: currentTask.column,
       });
     } catch (err: unknown) {
-      const errorMessage = err instanceof Error ? err.message : String(err);
-      executorLog.error(`${taskId}: workflow rerun watchdog retry failed: ${errorMessage}`);
+      // The handle stays on record for the life of the chain, so a failure before the chain
+      // releases it must release it here. Otherwise recoverCompletedTask skips the card for good.
+      executorLog.error(`${taskId}: workflow rerun watchdog failed: ${err instanceof Error ? err.message : String(err)}`);
+      releaseChain();
     }
   }, deps.workflowRerunWatchdogMs);
 

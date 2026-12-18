@@ -184,6 +184,30 @@ describe("workflow rerun watchdog: hand-off refused for capacity", () => {
     expect(timers.has(TASK_ID)).toBe(false);
   });
 
+  it.each([1, 2])("releases the card when the pause state cannot be read on attempt %i", async (failingAttempt) => {
+    const held = deferred();
+    const { deps, timers, bounce } = makeDeps(["deferred-capacity", held.promise], "deferred-capacity");
+    let reads = 0;
+    deps.getExecutionPauseLabel = vi.fn(async () => {
+      reads += 1;
+      if (reads === failingAttempt) throw new Error("settings store unavailable");
+      return null;
+    });
+
+    schedule(deps);
+    if (failingAttempt === 2) {
+      // Let the first watchdog attempt succeed up to its bounce, then fail the retry's read.
+      held.resolve("deferred-capacity");
+    }
+    await vi.advanceTimersByTimeAsync(WATCHDOG_MS * (failingAttempt === 2 ? 3 : 1));
+
+    // The chain released its handle, so the card is not skipped for good.
+    expect(timers.has(TASK_ID)).toBe(false);
+    const calls = bounce.mock.calls.length;
+    await vi.advanceTimersByTimeAsync(totalBackoffWindowMs());
+    expect(bounce).toHaveBeenCalledTimes(calls);
+  });
+
   it.each([WIP_LANE, "todo"])("leaves a card alone once it has moved on to %s", async (column) => {
     const { deps, timers, bounce, getTask } = makeDeps([], "deferred-capacity");
 
