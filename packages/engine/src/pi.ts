@@ -10,6 +10,7 @@ import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { exec, execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { createRequire } from "node:module";
+import { resolveVendoredExtensionPackageJson } from "./pi-extension-resolution.js";
 import { randomUUID } from "node:crypto";
 import { homedir } from "node:os";
 import { basename, dirname, join, relative, isAbsolute, resolve } from "node:path";
@@ -1519,8 +1520,11 @@ function getPackageManagerAgentDir(): string {
  */
 function resolveVendoredClaudeCliEntry(): string | null {
   try {
-    const require_ = createRequire(import.meta.url);
-    const pkgJsonPath = require_.resolve("@fusion/pi-claude-cli/package.json");
+    let pkgJsonPath = resolveVendoredExtensionPackageJson("pi-claude-cli", "@fusion/pi-claude-cli");
+    if (!pkgJsonPath) {
+      const require_ = createRequire(import.meta.url);
+      pkgJsonPath = require_.resolve("@fusion/pi-claude-cli/package.json");
+    }
     const pkgJson = JSON.parse(readFileSync(pkgJsonPath, "utf-8")) as {
       pi?: { extensions?: unknown };
     };

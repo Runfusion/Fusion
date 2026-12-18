@@ -830,7 +830,14 @@ export async function runServe(
     if (selfExtension.status !== "ok") {
       console.warn(`[extensions] self: ${selfExtension.reason}`);
     }
-    setHostExtensionPaths(selfExtensionPaths);
+    /*
+    FNXC:CliRuntime 2026-12-18-05:36:
+    Sessions created by createFnAgent load their pi extensions from the host
+    extension paths. Include the enabled Claude CLI extension there too, so the
+    session-side pi model registry resolves pi-claude-cli models, not only the
+    dashboard's extension runtime.
+    */
+    setHostExtensionPaths([...selfExtensionPaths, ...claudeCliPaths]);
 
     const extensionsResult = await discoverAndLoadExtensions(
       [

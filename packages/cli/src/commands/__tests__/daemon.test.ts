@@ -759,6 +759,18 @@ describe("runDaemon", () => {
     expect(mockSyncStartupModels).toHaveBeenCalledTimes(1);
   });
 
+  it("includes the Claude CLI extension in host extension paths when useClaudeCli is enabled", async () => {
+    mocks.globalSettingsStoreInstance.getSettings.mockResolvedValue({ useClaudeCli: true });
+    const { getHostExtensionPaths, setHostExtensionPaths } = await import("@fusion/engine");
+    await runDaemon({});
+    try {
+      expect(getHostExtensionPaths().some((p) => /pi-claude-cli[\\/]index\.ts$/.test(p))).toBe(true);
+    } finally {
+      setHostExtensionPaths([]);
+    }
+    await triggerSignal("SIGINT");
+  });
+
   it("binds GitLab mission evidence to the executing engine's project store", async () => {
     const dashboard = await import("@fusion/dashboard");
     const { ProjectEngineManager } = await import("@fusion/engine");
