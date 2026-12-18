@@ -1947,7 +1947,14 @@ export async function runDashboard(port: number, opts: { paused?: boolean; dev?:
     // Propagate self-extension path to engine so createFnAgent sessions
     // (chat, refine, mission, etc.) also load fn_* tools, not just the
     // dashboard's extension runtime.
-    setHostExtensionPaths(selfExtensionPaths);
+    /*
+    FNXC:CliRuntime 2026-12-18-05:36:
+    Sessions created by createFnAgent load their pi extensions from the host
+    extension paths. Include the enabled Claude CLI extension there too, so the
+    session-side pi model registry resolves pi-claude-cli models, not only the
+    dashboard's extension runtime.
+    */
+    setHostExtensionPaths([...selfExtensionPaths, ...claudeCliPaths]);
 
     /*
     FNXC:FasterStartup 2026-09-06-05:22:
