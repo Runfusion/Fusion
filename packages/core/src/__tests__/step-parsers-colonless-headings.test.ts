@@ -11,7 +11,7 @@ import { matchStepHeadings, parseStepHeadings } from "../tasks/step-parsers.js";
 describe("step parser keeps a heading match on one line", () => {
   it("yields no steps for a plan whose step headings have no colon", () => {
     const plan = [
-      "# T5-009: Fix doubled quotation marks in the no-results panel",
+      "# Fix doubled quotation marks in the no-results panel",
       "",
       "## Implementation steps",
       "",
