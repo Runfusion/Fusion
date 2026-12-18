@@ -96,6 +96,7 @@ export type ExecuteWorkflowGraphDeps = {
   activeWorkflowPrincipals: Map<string, { agentId: string; nodeInstanceId: string; agent?: import("@fusion/core").Agent }>;
   graphColumnAgentResolver: Map<string, (nodeId: string) => WorkflowColumnAgent | undefined>;
   graphExecuteSelfRequeued: Set<string>;
+  stuckSessionInPlaceResume: Set<string>;
   graphRethinkNarrations: Map<string, unknown>;
   graphRouting: Set<string>;
   graphSeamGoverningNodeId: Map<string, string>;
@@ -1368,6 +1369,7 @@ export async function executeWorkflowGraph(
       deps.graphSeamThinkingLevel.delete(task.id);
       deps.graphSeamSkillName.delete(task.id);
       deps.graphExecuteSelfRequeued.delete(task.id);
+      deps.stuckSessionInPlaceResume.delete(task.id);
       // Per-instance keys: clear every instance slot owned by this task.
       const ctxPrefix = `${task.id}:`;
       for (const key of deps.graphStepActiveContext.keys()) {

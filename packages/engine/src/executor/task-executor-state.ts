@@ -107,6 +107,12 @@ export abstract class TaskExecutorState {
   protected stuckAborted = new Map<string, boolean>();
   protected userCanceledTaskIds = new Set<string>();
   protected graphExecuteSelfRequeued = new Set<string>();
+  /**
+   * FNXC:StuckStepResume 2026-12-18-06:05: Run-local marker for the stuck-session in-place
+   * requeue. Kept separate from graphExecuteSelfRequeued because that marker also covers
+   * genuine step-failure repairs, which must keep reaching the failure ladder.
+   */
+  protected stuckSessionInPlaceResume = new Set<string>();
   protected loopRecoveryState = new Map<string, { attempts: number; pending: boolean }>();
   protected spawnedAgents = new Map<string, Set<string>>();
   protected tokenUsageBaselines = new Map<string, { inputTokens: number; outputTokens: number; cachedTokens: number; cacheWriteTokens: number; totalTokens: number }>();

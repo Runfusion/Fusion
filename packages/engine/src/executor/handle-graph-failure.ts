@@ -80,6 +80,79 @@ import type { PausedAbortProvenance } from "./paused-abort-provenance.js";
 
 const MAX_TRANSIENT_GRAPH_RESUME_RETRIES = 2;
 const TRANSIENT_GRAPH_RESUME_RETRY_BACKOFF_MS = process.env.VITEST || process.env.NODE_ENV === "test" ? 0 : 1_000;
+const IN_PLACE_RESUME_INITIAL_DELAY_MS = process.env.VITEST || process.env.NODE_ENV === "test" ? 0 : 1_000;
+const IN_PLACE_RESUME_CLAIM_WAIT_MS = 100;
+const MAX_IN_PLACE_RESUME_CLAIM_WAIT_ATTEMPTS = 50;
+
+/*
+FNXC:StuckStepResume 2026-12-18-06:05:
+An in-place resume keeps the card in its WIP column, so no scheduler sweep re-dispatches it. The
+executor's own re-dispatch can fire while this graph run still owns the routing claim and be
+dropped as a duplicate, so arm one guarded retry that waits for the claim to clear and re-checks
+that the card is still resumable before executing it.
+*/
+function scheduleInPlaceResumeAfterGraphClaim(
+  deps: HandleGraphFailureDeps,
+  taskId: string,
+  wipColumn: string,
+): void {
+  let claimWaitAttempts = 0;
+  const attempt = () => {
+    void (async () => {
+      try {
+        /*
+        Wait for the graph claim BEFORE the resumability guards: while the claim is held this run's
+        own teardown surfaces (abort controller, executing) are still registered, and treating them
+        as terminal would drop the resume instead of waiting for the unwind to finish.
+        */
+        if (deps.processWideGraphRouting.has(taskId)) {
+          if (claimWaitAttempts < MAX_IN_PLACE_RESUME_CLAIM_WAIT_ATTEMPTS) {
+            claimWaitAttempts += 1;
+            const retry = setTimeout(attempt, IN_PLACE_RESUME_CLAIM_WAIT_MS);
+            retry.unref?.();
+          } else {
+            const message = `In-place stuck-session resume gave up after ${MAX_IN_PLACE_RESUME_CLAIM_WAIT_ATTEMPTS} claim-wait attempts — graph routing claim never released; manual retry required`;
+            executorLog.warn(`${taskId}: ${message}`);
+            deps.safeLogEntry(taskId, message);
+          }
+          return;
+        }
+        const terminalColumns = await resolveTerminalColumnsFor(deps.store, taskId);
+        const [resumeTask, settings] = await Promise.all([deps.store.getTask(taskId), deps.store.getSettings()]);
+        const resumeFailureState = resumeTask as Task & { lastError?: unknown; failureReason?: unknown };
+        if (
+          !resumeTask
+          || resumeTask.deletedAt
+          || resumeTask.paused
+          || resumeTask.userPaused
+          || settings?.globalPause === true
+          || settings?.enginePaused === true
+          || deps.userCanceledTaskIds.has(taskId)
+          || resumeTask.status != null
+          || resumeTask.error != null
+          || resumeFailureState.lastError != null
+          || resumeFailureState.failureReason != null
+          || resumeTask.column !== wipColumn
+          || terminalColumns.includes(resumeTask.column)
+          || deps.executing.has(taskId)
+          || deps.activeSessions.has(taskId)
+          || deps.activeStepExecutors.has(taskId)
+          || deps.activeWorkflowStepSessions.has(taskId)
+          || deps.activeCliTaskSessions.has(taskId)
+          || deps.activeWorkflowGraphAbortControllers.has(taskId)
+          || deps.resumingUnpaused.has(taskId)
+        ) {
+          executorLog.debug(`${taskId}: skipping in-place stuck-session resume — task is no longer in a safe WIP resume state`);
+          return;
+        }
+        await deps.execute(resumeTask);
+      } catch (err) {
+        executorLog.error(`Failed in-place stuck-session resume for ${taskId}:`, err);
+      }
+    })();
+  };
+  setTimeout(attempt, IN_PLACE_RESUME_INITIAL_DELAY_MS).unref?.();
+}
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- mirror TaskExecutor method/map surface
 type AnyFn = (...args: any[]) => any;
@@ -91,6 +164,7 @@ export type HandleGraphFailureDeps = {
   activeWorktrees: Map<string, Set<string>>;
   completionFinalizedTaskIds: Set<string>;
   graphExecuteSelfRequeued: Set<string>;
+  stuckSessionInPlaceResume: Set<string>;
   graphToolFailureRunCursors: Map<string, number>;
   pausedAborted: Set<string>;
   pausedAbortProvenance: Map<string, PausedAbortProvenance>;
@@ -1122,6 +1196,49 @@ export async function handleGraphFailure(
         executorLog.log(`${task.id}: ${compatMessage}`);
         await deps.store.logEntry(task.id, compatMessage, undefined, deps.getRunContextFor(task.id));
         await deps.handoffTaskToReview(live, "executor-exit-while-review-pending");
+        await deps.persistTokenUsage(task.id);
+        return;
+      }
+      /*
+      FNXC:StuckStepResume 2026-12-18-06:05:
+      A stuck-killed executor session inside a workflow step re-queues the card in place, but the
+      foreach step-execute node still reports failure (`step-failed`) and used to fall through to
+      the terminal sink, parking the card `failed` while its replacement run was being dispatched.
+      The in-place requeue marker proves the executor already owns the resume; preserve the card in
+      its WIP column and re-dispatch it once this graph run releases its routing claim.
+      */
+      const isStepExecuteNode = failedNode === "step-execute" || failedNode?.endsWith(":step-execute") === true;
+      if (
+        isStepExecuteNode
+        && deps.stuckSessionInPlaceResume.has(task.id)
+        && wipColumn !== undefined
+        && live.column === wipColumn
+        && !live.paused
+        && !live.userPaused
+        && !live.deletedAt
+      ) {
+        deps.stuckSessionInPlaceResume.delete(task.id);
+        /* Arm the guarded retry before the awaited recovery writes so a write rejection cannot strand the card. */
+        scheduleInPlaceResumeAfterGraphClaim(deps, task.id, wipColumn);
+        const benignMessage = `Auto-recovered: workflow graph step node '${failedNode}' ended after the executor re-queued the task in place (${failureValue ?? "no-value"}) — stuck-session recovery preserved`;
+        executorLog.log(`${task.id}: ${benignMessage}`);
+        try {
+          await deps.store.logEntry(task.id, benignMessage, undefined, deps.getRunContextFor(task.id));
+          if (live.status != null || live.error != null) {
+            const fencedClear = (current: Task | undefined) => {
+              if (!current || current.deletedAt || current.paused || current.userPaused || current.column !== wipColumn) return null;
+              if (current.status == null && current.error == null) return null;
+              return { status: null, error: null };
+            };
+            if (typeof deps.store.updateTaskAtomic === "function") {
+              await deps.store.updateTaskAtomic(task.id, fencedClear, deps.getRunContextFor(task.id));
+            } else {
+              await deps.store.updateTask(task.id, { status: null, error: null }, deps.getRunContextFor(task.id));
+            }
+          }
+        } catch (writeErr) {
+          executorLog.warn(`${task.id}: in-place stuck-session recovery log/status write failed after retry was armed: ${writeErr instanceof Error ? writeErr.message : String(writeErr)}`);
+        }
         await deps.persistTokenUsage(task.id);
         return;
       }

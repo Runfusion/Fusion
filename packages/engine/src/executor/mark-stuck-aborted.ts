@@ -21,6 +21,8 @@ export type MarkStuckAbortedDeps = {
   awaitAbortInFlightTaskWork: (taskId: string, reason: string) => Promise<void>;
   clearPausedAborted: (taskId: string) => void;
   reexecuteTaskInPlace: (taskId: string) => Promise<void>;
+  stuckSessionInPlaceResume: Set<string>;
+  graphRouting?: Set<string>;
 };
 
 export function markStuckAborted(
@@ -46,6 +48,11 @@ export function markStuckAborted(
     const FORCE_RESUME_GRACE_MS = 60_000;
     setTimeout(async () => {
       if (!deps.executing.has(taskId)) return;
+      /*
+      Capture graph ownership BEFORE the abort cleanup: awaitAbortInFlightTaskWork releases the
+      shared routing claim, so reading graphRouting after it would always miss an owned graph.
+      */
+      const graphOwned = deps.graphRouting ? deps.graphRouting.has(taskId) : true;
       try {
         const latestTask = await deps.store.getTask(taskId);
         if (latestTask.paused || latestTask.userPaused) {
@@ -63,6 +70,15 @@ export function markStuckAborted(
         deps.loopRecoveryState.delete(taskId);
         await deps.store.updateTask(taskId, { status: null, error: null });
         await deps.store.logEntry(taskId, "Forced stuck-session cleanup completed — resuming the same node and step in place");
+        /*
+        FNXC:StuckStepResume 2026-12-18-06:05:
+        Record the stuck-session in-place requeue only where it is actually committed, so the graph
+        walk's following step-execute failure is preserved as this resume and never masks a genuine
+        step failure.
+        */
+        if (graphOwned) {
+          deps.stuckSessionInPlaceResume.add(taskId);
+        }
         await deps.reexecuteTaskInPlace(taskId);
       } catch (error: unknown) {
         executorLog.error(`Failed to force-resume stuck task ${taskId}: ${error instanceof Error ? error.message : String(error)}`);

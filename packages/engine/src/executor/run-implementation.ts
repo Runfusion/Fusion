@@ -255,6 +255,7 @@ export type RunImplementationDeps = {
   graphSeamThinkingLevel: Map<string, string | undefined>;
   graphSeamSkillName: Map<string, string>;
   graphStepSessionPinned: Set<string>;
+  stuckSessionInPlaceResume: Set<string>;
   outerConcurrencyClaims: Set<string>;
   BRANCH_CONFLICT_TRIPWIRE_THRESHOLD: number;
   MAX_AUTO_RECOVERY_ATTEMPTS: number;
@@ -1933,6 +1934,7 @@ export async function runImplementation(
             if (!latestTask.paused && !latestTask.userPaused && !settings.globalPause && !settings.enginePaused) {
               await deps.store.updateTask(task.id, { status: null, error: null });
               await deps.store.logEntry(task.id, "Stuck step session disposed — resuming the same node and step in place");
+              deps.stuckSessionInPlaceResume.add(task.id);
               await deps.reexecuteTaskInPlace(task.id);
             }
             stuckRequeue = null;
@@ -4188,6 +4190,7 @@ export async function runImplementation(
           if (!latestTask.paused && !latestTask.userPaused) {
             await deps.store.updateTask(task.id, { status: null, error: null });
             await deps.store.logEntry(task.id, "Stuck agent session disposed — resuming the same node and step in place");
+            deps.stuckSessionInPlaceResume.add(task.id);
             await deps.reexecuteTaskInPlace(task.id);
           }
         }
