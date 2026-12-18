@@ -212,6 +212,7 @@ export { clearTerminalWorkflowStepFailures } from "./workflow-step-failures.js";
 export {
   hasNonTerminalWorkflowSteps,
   workflowStepResultPassed,
+  hasCurrentCodeReviewApproval,
   areExplicitEnabledWorkflowStepsSatisfied,
   hasUnsatisfiedExplicitEnabledWorkflowSteps,
   areEnabledPreMergeWorkflowStepsSatisfied,

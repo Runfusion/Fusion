@@ -74,6 +74,7 @@ import {
   type ActiveWorkflowAuthority,
 } from "./workflow-principal-before-node.js";
 import { resolvePendingOverlapWaits } from "../workflows/overlap-plan-revalidation.js";
+import { hasCurrentCodeReviewApproval as taskHasCurrentCodeReviewApproval } from "./workflow-step-satisfaction.js";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- mirror TaskExecutor method/map surface
 type AnyFn = (...args: any[]) => any;
@@ -947,12 +948,7 @@ export async function executeWorkflowGraph(
               ?.nodes?.every((inner) => inner.config?.workflowAction === "deterministic-verification") === true;
           const writeCapable = !deterministicVerification
             && (workflowNodeRequiresWorktree(node, { reviewerInlineFixes: settings.reviewerInlineFixes === false ? false : undefined }) || node.kind === "code");
-          const hasCurrentCodeReviewApproval = live.workflowStepResults?.some((result) =>
-            result.reviewKind === "code"
-            && result.status === "passed"
-            && result.verdict === "APPROVE"
-            && (live.repositoryScope === undefined || result.repositoryScopeRevision === undefined || result.repositoryScopeRevision === live.repositoryScope.revision),
-          ) === true;
+          const hasCurrentCodeReviewApproval = taskHasCurrentCodeReviewApproval(live);
           /*
           FNXC:WorkflowReviewSeal 2026-08-24-16:20:
           A gate that ALREADY passed is not a new mutation. When a post-approval requeue replays the

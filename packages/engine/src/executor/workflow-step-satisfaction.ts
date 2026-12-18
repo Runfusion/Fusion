@@ -20,6 +20,26 @@ export function workflowStepResultPassed(
   );
 }
 
+/*
+FNXC:WorkflowReviewSeal 2026-12-18-07:29:
+The review seal's "current approval" test, shared with completed-task recovery. A Code Review
+APPROVE result seals the tree for the repository-scope revision it reviewed; recovery must use
+the same predicate so a completed card with a current approval is handed to review instead of
+re-entering the graph through sealed write-capable nodes.
+*/
+export function hasCurrentCodeReviewApproval(
+  task: Pick<Task, "workflowStepResults" | "repositoryScope"> | undefined,
+): boolean {
+  return task?.workflowStepResults?.some((result) =>
+    result.reviewKind === "code"
+    && result.status === "passed"
+    && result.verdict === "APPROVE"
+    && (task.repositoryScope === undefined
+      || result.repositoryScopeRevision === undefined
+      || result.repositoryScopeRevision === task.repositoryScope.revision),
+  ) === true;
+}
+
 export function areExplicitEnabledWorkflowStepsSatisfied(
   task: Pick<Task, "enabledWorkflowSteps" | "workflowStepResults"> | undefined,
 ): boolean {
