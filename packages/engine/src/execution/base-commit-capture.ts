@@ -48,8 +48,22 @@ export async function resolveCapturedBaseCommitSha(
   single-quoting is the idiomatic safe form and stays correct if a caller ever
   passes a less-constrained string. A single quote inside the value is escaped as
   the standard `'\''` close-reopen sequence.
+
+  FNXC:WindowsCmdQuoting 2026-12-18-02:53: child_process.exec runs through cmd.exe on Windows, which does not strip
+  single quotes, so this helper quotes for cmd.exe there and keeps single quotes on POSIX. cmd.exe does not treat a
+  backslash as an escape either: a double quote inside the value would end the quoted part and let a cmd.exe
+  operator start another command, so that combination is refused.
   */
-  const shellSingleQuote = (value: string): string => `'${value.replace(/'/g, "'\\''")}'`;
+  const shellSingleQuote = (value: string): string => {
+    if (process.platform === "win32") {
+      if (value.includes('"') && /[&|<>^()]/.test(value)) {
+        throw new Error(`Cannot quote for cmd.exe: the value mixes a double quote with an operator: ${value}`);
+      }
+      return `"${value.replace(/"/g, '\\"')}"`;
+    }
+    return `'${value.replace(/'/g, "'\\''")}'`;
+  };
+
   const localRef = shellSingleQuote(branch);
   const originRef = shellSingleQuote(`origin/${branch}`);
   let baseCommitSha: string | undefined;
