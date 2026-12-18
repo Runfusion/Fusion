@@ -130,6 +130,37 @@ describe("completed-task recovery under a current Code Review approval", () => {
     expect(h.handoffTaskToReview).not.toHaveBeenCalled();
   });
 
+  it("evaluates approval freshness from a fresh read rather than the completeness snapshot", async () => {
+    const h = harness();
+    const snapshot = h.task();
+    const stale = completedTaskInProgress({
+      repositoryScope: { repositories: ["repo1"], state: "confirmed", revision: 2, confirmedAt: NOW, confirmedBy: "workspace" },
+      workflowStepResults: [
+        {
+          workflowStepId: "code-review",
+          workflowStepName: "Code Review",
+          phase: "pre-merge",
+          status: "passed",
+          verdict: "APPROVE",
+          reviewKind: "code",
+          repositoryScopeRevision: 1,
+        },
+      ],
+    });
+    let reads = 0;
+    h.store.getTask.mockImplementation(async () => {
+      reads += 1;
+      // First read feeds the completeness check, second the execution-route lookup, third the approval check.
+      return reads <= 2 ? { ...snapshot } : { ...stale };
+    });
+
+    const recovered = await h.executor.recoverCompletedTask(snapshot as never);
+
+    expect(recovered).toBe(true);
+    expect(h.executeWorkflowGraph).toHaveBeenCalled();
+    expect(h.handoffTaskToReview).not.toHaveBeenCalled();
+  });
+
   it("still re-enters the graph when the code review requested changes rather than approving", async () => {
     const h = harness({
       workflowStepResults: [

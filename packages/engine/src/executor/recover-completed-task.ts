@@ -172,7 +172,8 @@ export async function recoverCompletedTask(
       a current approval is handed to review like the gates-satisfied case; stale approvals still
       re-enter so the graph can run its gates.
       */
-      const hasCurrentApproval = hasCurrentCodeReviewApproval(liveForCompletenessCheck);
+      const approvalSnapshot = await deps.store.getTask(task.id).catch(() => undefined);
+      const hasCurrentApproval = hasCurrentCodeReviewApproval(approvalSnapshot);
       const enabledGatesSatisfied = areEnabledPreMergeWorkflowStepsSatisfied(liveForCompletenessCheck);
       if (hasCurrentApproval && !enabledGatesSatisfied && !isFastExecutionMode(task)) {
         executorLog.warn(
