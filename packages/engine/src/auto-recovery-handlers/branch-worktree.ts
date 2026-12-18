@@ -59,7 +59,11 @@ export class BranchWorktreeAutoRecoveryHandler {
   }
 
   private quote(value: string): string {
-    return `'${value.replace(/'/g, `'\\''`)}'`;
+    // FNXC:WindowsCmdQuoting 2026-12-18-02:53: child_process.exec runs through cmd.exe on Windows, which does not strip single quotes, so quote for cmd.exe there and keep single quotes on POSIX.
+    if (process.platform === "win32") {
+    return `"${value.replace(/"/g, '\\"')}"`;
+  }
+  return `'${value.replace(/'/g, `'\\''`)}'`;
   }
 
   private async hasBranchRef(repoDir: string, branchName: string): Promise<boolean> {

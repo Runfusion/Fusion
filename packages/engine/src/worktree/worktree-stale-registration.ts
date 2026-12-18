@@ -6,6 +6,10 @@ const GIT_TIMEOUT_MS = 30_000;
 const MAX_BUFFER = 10 * 1024 * 1024;
 
 function quoteShellArg(value: string): string {
+  // FNXC:WindowsCmdQuoting 2026-12-18-02:53: child_process.exec runs through cmd.exe on Windows, which does not strip single quotes, so quote for cmd.exe there and keep single quotes on POSIX.
+  if (process.platform === "win32") {
+    return `"${value.replace(/"/g, '\\"')}"`;
+  }
   return JSON.stringify(value);
 }
 
