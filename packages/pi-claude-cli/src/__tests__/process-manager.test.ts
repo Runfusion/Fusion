@@ -751,7 +751,7 @@ describe("cleanupSystemPromptFile", () => {
     buildClaudeSpawnArgs("claude-sonnet-4-5-20250929", "old prompt");
     nowSpy.mockReturnValue(1_000_000 + 61_000);
     mocks.unlinkSync.mockImplementation(() => {
-      throw new Error("ENOENT");
+      throw Object.assign(new Error("ENOENT"), { code: "ENOENT" });
     });
 
     expect(() => cleanupSystemPromptFile()).not.toThrow();

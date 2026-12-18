@@ -88,8 +88,14 @@ function buildClaudeSpawnArgsInternal(
       tmpdir(),
       `pi-claude-cli-sysprompt-${process.pid}-${randomUUID()}.txt`,
     );
-    writeFileSync(systemPromptFile, systemPrompt, "utf-8");
     systemPromptFiles.set(systemPromptFile, { createdAt: Date.now(), managed: false });
+    try {
+      writeFileSync(systemPromptFile, systemPrompt, "utf-8");
+    } catch (err) {
+      // A partial write can leave a file behind; track/remove it before surfacing the error.
+      removeSystemPromptFile(systemPromptFile);
+      throw err;
+    }
     args.push("--append-system-prompt-file", systemPromptFile);
   }
 
@@ -148,11 +154,19 @@ export function spawnClaude(
 }
 
 function removeSystemPromptFile(file: string): void {
-  systemPromptFiles.delete(file);
   try {
     unlinkSync(file);
-  } catch {
-    // File doesn't exist or already deleted — ignore
+    systemPromptFiles.delete(file);
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException | undefined)?.code;
+    if (code === "ENOENT") {
+      // Already gone — nothing left to retry.
+      systemPromptFiles.delete(file);
+      return;
+    }
+    // Keep the entry (unmanaged) so a later sweep can retry a transient failure.
+    const entry = systemPromptFiles.get(file);
+    if (entry) entry.managed = false;
   }
 }
 
@@ -239,6 +253,10 @@ export function killAllProcesses(): void {
     forceKillProcess(proc);
   }
   activeProcesses.clear();
+  // Parent exit cannot wait for child "exit" callbacks; remove prompt files synchronously.
+  for (const file of [...systemPromptFiles.keys()]) {
+    removeSystemPromptFile(file);
+  }
 }
 
 /**

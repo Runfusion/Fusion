@@ -39,6 +39,7 @@ import {
   spawnClaude,
   buildClaudeSpawnArgs,
   cleanupSystemPromptFile,
+  killAllProcesses,
 } from "../process-manager";
 
 function basename(p: string): string {
@@ -124,5 +125,44 @@ describe("system prompt file transport", () => {
 
     expect(mocks.unlinkSync).toHaveBeenCalledWith(oldFile);
     expect(mocks.unlinkSync).not.toHaveBeenCalledWith(freshFile);
+  });
+  it("retains a file whose unlink fails temporarily and retries it on a later sweep", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-01-01T00:00:00Z"));
+    spawnClaude("claude-sonnet-4-5-20250929", "prompt");
+    const file = mocks.writeFileSync.mock.calls[0][0] as string;
+    const proc = (spawn as any).mock.results[0].value as EventEmitter;
+    mocks.unlinkSync.mockImplementationOnce(() => {
+      throw Object.assign(new Error("EBUSY"), { code: "EBUSY" });
+    });
+
+    proc.emit("exit", 0, null);
+    expect(mocks.unlinkSync).toHaveBeenCalledTimes(1);
+
+    vi.setSystemTime(new Date("2026-01-01T00:02:00Z"));
+    cleanupSystemPromptFile();
+    expect(mocks.unlinkSync).toHaveBeenCalledTimes(2);
+    expect(mocks.unlinkSync).toHaveBeenLastCalledWith(file);
+  });
+
+  it("removes a partial file and rethrows when writing the prompt fails", () => {
+    let partial: string | undefined;
+    mocks.writeFileSync.mockImplementationOnce((file: string) => {
+      partial = file;
+      throw Object.assign(new Error("EFBIG"), { code: "EFBIG" });
+    });
+
+    expect(() => buildClaudeSpawnArgs("claude-sonnet-4-5-20250929", "prompt")).toThrow("EFBIG");
+    expect(partial).toBeDefined();
+    expect(mocks.unlinkSync).toHaveBeenCalledWith(partial);
+  });
+
+  it("removes live prompt files synchronously during parent exit teardown", () => {
+    spawnClaude("claude-sonnet-4-5-20250929", "prompt");
+    const file = mocks.writeFileSync.mock.calls[0][0] as string;
+
+    killAllProcesses();
+
+    expect(mocks.unlinkSync).toHaveBeenCalledWith(file);
   });
 });
