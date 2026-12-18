@@ -37,15 +37,28 @@ board: a card sat untouched for 20 minutes after the lane was cleared and needed
 Keep retrying with a bounded backoff while the lane is full. Every other outcome
 still stops on the spot. The delay doubles from the watchdog interval and is
 capped, and the number of attempts is bounded, so a card whose lane never clears is
-logged and released instead of retried forever. Each pending retry lives in the
-same watchdog map, so the existing cancel paths (pause, abort-in-flight, a fresh
-schedule) cancel it too, and `recoverCompletedTask` leaves the card alone while a
-retry owns the hand-off.
+logged and released instead of retried forever.
+
+FNXC:WorkflowRerunCapacityRetry 2026-12-18-04:10:
+A retry chain owns the card only while the card is still in the column the chain was
+scheduled in. A card that moved on (to the WIP lane, back to todo, anywhere else), was
+paused or was archived is left alone.
+
+The chain's identity is the timer it last fired from, and that timer stays in the
+watchdog map for the whole life of the chain. An attempt awaits the bounce, and the
+chain can be cancelled (`clearWorkflowRerunWatchdog`: pause, abort-in-flight) or
+replaced (a fresh `scheduleWorkflowRerun`) while it does. The attempt therefore
+re-checks the map after the await: if the handle on record is no longer its own, the
+chain ends without installing another timer, so a cancelled chain can not restart and
+an old chain can not overwrite a newer one's handle. `recoverCompletedTask` reads the
+same map and leaves the card alone while a chain owns the hand-off.
 */
 export const WORKFLOW_RERUN_CAPACITY_RETRY = {
   maxAttempts: 24,
   maxDelayMs: 5 * 60_000,
 } as const;
+
+type RerunTimer = ReturnType<typeof setTimeout>;
 
 async function bounceWithCapacityRetry(
   deps: WorkflowRerunWatchdogDeps,
@@ -55,17 +68,27 @@ async function bounceWithCapacityRetry(
     preserveResumeState: boolean;
     persistWorktreePath: boolean;
     initialDelayMs: number;
+    /** The timer this chain last fired from. It stays in the watchdog map until the chain ends. */
+    chainHandle: RerunTimer;
+    /** The column the card was in when the chain was scheduled. */
+    expectedColumn: string;
   },
 ): Promise<void> {
-  const { taskId, worktreePath, preserveResumeState, persistWorktreePath, initialDelayMs } = params;
+  const { taskId, worktreePath, preserveResumeState, persistWorktreePath, initialDelayMs, expectedColumn } = params;
   const maxAttempts = WORKFLOW_RERUN_CAPACITY_RETRY.maxAttempts;
 
-  const attempt = async (attemptNumber: number, delayMs: number): Promise<void> => {
+  const releaseChain = (chainHandle: RerunTimer): void => {
+    if (deps.workflowRerunWatchdogs.get(taskId) === chainHandle) {
+      deps.workflowRerunWatchdogs.delete(taskId);
+    }
+  };
+
+  const attempt = async (attemptNumber: number, delayMs: number, chainHandle: RerunTimer): Promise<void> => {
     if (attemptNumber > 1) {
-      // The card may have moved on, been paused, or been archived while we waited.
       const pauseLabel = await deps.getExecutionPauseLabel();
       if (pauseLabel) {
         executorLog.log(`${taskId}: workflow rerun capacity retry skipped — ${pauseLabel} active`);
+        releaseChain(chainHandle);
         return;
       }
       let liveTask: Task | null = null;
@@ -74,10 +97,11 @@ async function bounceWithCapacityRetry(
       } catch (err: unknown) {
         const errorMessage = err instanceof Error ? err.message : String(err);
         executorLog.warn(`${taskId}: workflow rerun capacity retry could not read task state: ${errorMessage}`);
+        releaseChain(chainHandle);
         return;
       }
-      if (!liveTask || liveTask.paused || liveTask.column === (await deps.resolveResumeLanes(taskId)).wip) {
-        deps.workflowRerunWatchdogs.delete(taskId);
+      if (!liveTask || liveTask.paused || liveTask.column !== expectedColumn) {
+        releaseChain(chainHandle);
         return;
       }
     }
@@ -88,11 +112,19 @@ async function bounceWithCapacityRetry(
     } catch (err: unknown) {
       const errorMessage = err instanceof Error ? err.message : String(err);
       executorLog.error(`${taskId}: workflow rerun watchdog retry failed: ${errorMessage}`);
+      releaseChain(chainHandle);
+      return;
+    }
+
+    // The attempt awaited, so the chain may have been cancelled or replaced while it ran.
+    if (deps.workflowRerunWatchdogs.get(taskId) !== chainHandle) {
+      executorLog.log(`${taskId}: workflow rerun capacity retry stopped — the hand-off was cancelled or rescheduled while it ran`);
       return;
     }
 
     if (outcome === "bounced") {
       executorLog.warn(`${taskId}: workflow rerun watchdog retry succeeded`);
+      releaseChain(chainHandle);
       return;
     }
     if (outcome === "skipped-pending") {
@@ -106,6 +138,7 @@ async function bounceWithCapacityRetry(
         taskId,
         `Workflow rerun watchdog retry skipped — original bounce still in flight after ${deps.workflowRerunWatchdogMs / 1000}s; task may be stuck`,
       ).catch(() => undefined);
+      releaseChain(chainHandle);
       return;
     }
     if (outcome === "refused-no-remediation") {
@@ -115,10 +148,12 @@ async function bounceWithCapacityRetry(
         "Workflow rerun watchdog stopped — no pending remediation work",
         "The hand-off was refused rather than deferred; create remediation work before requesting another review-to-WIP move.",
       ).catch(() => undefined);
+      releaseChain(chainHandle);
       return;
     }
     if (outcome !== "deferred-capacity") {
       executorLog.log(`${taskId}: workflow rerun watchdog retry deferred while pause is active`);
+      releaseChain(chainHandle);
       return;
     }
 
@@ -131,7 +166,7 @@ async function bounceWithCapacityRetry(
         `Workflow rerun watchdog gave up — the WIP lane stayed at capacity through ${attemptNumber} attempts`,
         "The card still needs its review-to-WIP move. Free a slot or move it by hand.",
       ).catch(() => undefined);
-      deps.workflowRerunWatchdogs.delete(taskId);
+      releaseChain(chainHandle);
       return;
     }
 
@@ -141,17 +176,12 @@ async function bounceWithCapacityRetry(
       `retry ${attemptNumber + 1}/${maxAttempts} in ${Math.round(nextDelayMs / 1000)}s`,
     );
     const retryTimer = setTimeout(() => {
-      // Same contract as the watchdog itself: a fired handle leaves the map, so
-      // `recoverCompletedTask` does not keep skipping a card nobody is retrying.
-      if (deps.workflowRerunWatchdogs.get(taskId) === retryTimer) {
-        deps.workflowRerunWatchdogs.delete(taskId);
-      }
-      void attempt(attemptNumber + 1, nextDelayMs);
+      void attempt(attemptNumber + 1, nextDelayMs, retryTimer);
     }, nextDelayMs);
     deps.workflowRerunWatchdogs.set(taskId, retryTimer);
   };
 
-  await attempt(1, initialDelayMs);
+  await attempt(1, initialDelayMs, params.chainHandle);
 }
 
 export function scheduleWorkflowRerun(
@@ -187,11 +217,18 @@ export function scheduleWorkflowRerun(
   }, 0);
 
   const watchdog = setTimeout(async () => {
-    deps.workflowRerunWatchdogs.delete(taskId);
+    // This timer is the chain's identity: it stays in the watchdog map until the chain ends,
+    // so a cancel or a fresh schedule during an attempt is seen after the await.
+    const releaseChain = (): void => {
+      if (deps.workflowRerunWatchdogs.get(taskId) === watchdog) {
+        deps.workflowRerunWatchdogs.delete(taskId);
+      }
+    };
 
     const pauseLabel = await deps.getExecutionPauseLabel();
     if (pauseLabel) {
       executorLog.log(`${taskId}: workflow rerun watchdog skipped — ${pauseLabel} active`);
+      releaseChain();
       return;
     }
 
@@ -201,11 +238,13 @@ export function scheduleWorkflowRerun(
     } catch (err: unknown) {
       const errorMessage = err instanceof Error ? err.message : String(err);
       executorLog.warn(`${taskId}: workflow rerun watchdog could not read latest task state: ${errorMessage}`);
+      releaseChain();
       return;
     }
 
     if (!currentTask || currentTask.paused
       || currentTask.column === (await deps.resolveResumeLanes(taskId)).wip) {
+      releaseChain();
       return;
     }
 
@@ -226,6 +265,8 @@ export function scheduleWorkflowRerun(
         preserveResumeState,
         persistWorktreePath,
         initialDelayMs: deps.workflowRerunWatchdogMs,
+        chainHandle: watchdog,
+        expectedColumn: currentTask.column,
       });
     } catch (err: unknown) {
       const errorMessage = err instanceof Error ? err.message : String(err);
