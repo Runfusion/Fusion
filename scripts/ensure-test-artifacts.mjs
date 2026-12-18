@@ -409,7 +409,9 @@ function run(
     readdirFn = readdirSync,
   } = {},
 ) {
-  const result = spawnFn(command, args, { cwd, stdio: "inherit" });
+// FNXC:WindowsScripts 2026-12-18-05:20: pnpm is a .cmd shim on Windows, which a shell-free spawn cannot start. The build script in this
+// directory already launches pnpm through a shell there; do the same.
+  const result = spawnFn(command, args, { cwd, stdio: "inherit", shell: process.platform === "win32" });
   if (result.status !== 0) {
     const filterCommand = `${command} ${args.join(" ")}`;
     const packageNames = args.filter((entry, index) => args[index - 1] === "--filter");

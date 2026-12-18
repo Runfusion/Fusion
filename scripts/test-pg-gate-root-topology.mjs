@@ -107,7 +107,9 @@ export function runRootGate({ evidencePath, root = repoRoot, spawnImpl = spawn, 
         FUSION_PG_TEST_TIMEOUT_BOUNDARY_OBSERVER: "1",
         FUSION_PG_TEST_TIMEOUT_BOUNDARY_OBSERVER_LOG: resolvedEvidencePath,
       },
-      shell: false,
+      // FNXC:WindowsScripts 2026-12-18-05:20: pnpm is a .cmd shim on Windows, which a shell-free spawn cannot start. The build script in this
+// directory already launches pnpm through a shell there; do the same.
+      shell: process.platform === "win32",
       stdio: ["ignore", "pipe", "pipe"],
     });
     let output = "";

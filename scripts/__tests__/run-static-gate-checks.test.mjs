@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath, URL } from "node:url";
@@ -114,8 +115,56 @@ test("runStaticGateChecks reports every violating fixture validator before faili
 
 test("isDirectRun recognises the runner's own file on every platform", () => {
   const runnerPath = fileURLToPath(new URL("../run-static-gate-checks.mjs", import.meta.url));
-  // fileURLToPath yields a backslash path on Windows, the shape the earlier `file://${argv[1]}` test got wrong.
+  // FNXC:WindowsScripts 2026-12-18-04:58: fileURLToPath yields a backslash path on Windows, the shape the earlier
+  // `file://${argv[1]}` test got wrong.
   assert.equal(isDirectRun(runnerPath), true);
   assert.equal(isDirectRun(join(tmpdir(), "some-other-script.mjs")), false);
   assert.equal(isDirectRun(undefined), false);
+});
+
+// FNXC:WindowsScripts 2026-12-18-04:58: a script that compares import.meta.url with `file://${argv[1]}` silently does
+// nothing on Windows. Every script in this directory must use pathToFileURL, and a script that repairs that comparison
+// must be in this list, so a repaired copy cannot be reverted or a new copy added without a failing test.
+const REPAIRED_SCRIPTS = [
+  "audit-branch-cross-contamination",
+  "build-engine-core-gate-bundle",
+  "cache-stats",
+  "ensure-test-artifacts",
+  "reconcile-fn-3909-identity",
+  "reconcile-leaked-soft-deletes",
+  "reconcile-task-state-consistency",
+  "recover-stale-blocked-by",
+  "restore-merge-sha-fn-3878",
+  "run-static-gate-checks",
+  "test-feedback-baseline",
+  "test-pg-gate-root-topology",
+  "workflow-reliability-release-check",
+];
+
+const scriptsDir = fileURLToPath(new URL("..", import.meta.url));
+const read = (name) => readFileSync(join(scriptsDir, `${name}.mjs`), "utf8");
+
+test("each repaired script detects a direct run with pathToFileURL", () => {
+  for (const name of REPAIRED_SCRIPTS) {
+    const source = read(name);
+    assert.ok(source.includes("pathToFileURL("), `${name}.mjs must compare with pathToFileURL`);
+    assert.ok(!source.includes("import.meta.url === `file://${process.argv[1]}`"), `${name}.mjs still has the old comparison`);
+  }
+});
+
+test("no script in the directory keeps the old direct-run comparison", () => {
+  const stale = readdirSync(scriptsDir).filter((file) => file.endsWith(".mjs") && read(file.slice(0, -4)).includes("import.meta.url === `file://${process.argv[1]}`"));
+  assert.deepEqual(stale, []);
+});
+
+test("the scripts that start pnpm do so through a shell on Windows", () => {
+  for (const name of ["ensure-test-artifacts", "test-pg-gate-root-topology", "workflow-reliability-release-check"]) {
+    assert.ok(read(name).includes('shell: process.platform === "win32"'), `${name}.mjs must start pnpm through a shell on win32`);
+  }
+});
+
+test("check-capacity-pool-id lists the tracked sources without a shell", () => {
+  const result = spawnSync(process.execPath, [join(scriptsDir, "check-capacity-pool-id.mjs")], { encoding: "utf8" });
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /check-capacity-pool-id: ok \(\d+ files inspected\)/);
 });

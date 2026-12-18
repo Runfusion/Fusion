@@ -139,7 +139,9 @@ export function planCommands(manifest) {
 
 function runProcess(command, args, { cwd, timeoutMs, stdout = process.stdout, stderr = process.stderr } = {}) {
   return new Promise((resolve) => {
-    const child = spawn(command, args, { cwd, shell: false, detached: false, stdio: ["ignore", "pipe", "pipe"] });
+    // FNXC:WindowsScripts 2026-12-18-05:20: pnpm is a .cmd shim on Windows, which a shell-free spawn cannot start. The build script in this
+// directory already launches pnpm through a shell there; do the same.
+    const child = spawn(command, args, { cwd, shell: process.platform === "win32", detached: false, stdio: ["ignore", "pipe", "pipe"] });
     let stdoutText = "";
     let stderrText = "";
     let timedOut = false;
