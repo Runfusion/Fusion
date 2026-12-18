@@ -38,6 +38,18 @@ describe("step parser keeps a heading match on one line", () => {
     expect(parseStepHeadings(plan)).toEqual([]);
   });
 
+  it.each(["###\nStep 1: First", "### Step\n1: First", "### Step 1\n: First"])(
+    "does not assemble a heading across a line break: %j",
+    (broken) => {
+      expect(matchStepHeadings(broken)).toEqual([]);
+      expect(parseStepHeadings(broken)).toEqual([]);
+    },
+  );
+
+  it("accepts spaces or tabs between the heading parts", () => {
+    expect(parseStepHeadings("###\tStep  1:  First")[0]?.name).toBe("First");
+  });
+
   it("still parses colon headings, including a title that contains a colon", () => {
     const steps = parseStepHeadings([
       "### Step 0: Preflight (read-only)",
