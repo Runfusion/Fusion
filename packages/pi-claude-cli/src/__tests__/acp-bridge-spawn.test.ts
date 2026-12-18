@@ -33,7 +33,8 @@ vi.mock("@agentclientprotocol/sdk", () => ({
 
 const { MockStream } = vi.hoisted(() => {
   const MockStream: unknown = vi.fn(function (this: Record<string, unknown>) {
-    this.push = vi.fn();
+    this._events = [] as unknown[];
+    this.push = vi.fn((e: unknown) => { (this._events as unknown[]).push(e); });
     this.end = vi.fn();
   });
   return { MockStream };
@@ -43,6 +44,14 @@ vi.mock("@earendil-works/pi-ai", () => ({
   AssistantMessageEventStream: MockStream,
   calculateCost: vi.fn(),
 }));
+
+vi.mock("node:path", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("node:path")>();
+  return {
+    ...actual,
+    isAbsolute: (p: string) => actual.isAbsolute(p) || /^[A-Za-z]:[\\/]/.test(p),
+  };
+});
 
 import { spawn } from "node:child_process";
 import { streamViaAcp } from "../acp-driver.js";
@@ -107,5 +116,23 @@ describe("ACP bridge spawn on Windows", () => {
 
     expect(options.shell).toBeFalsy();
     expect(command).toBe(bridgePath);
+  });
+  it("terminates the shell bridge process tree with taskkill on Windows", async () => {
+    setPlatform("win32");
+    vi.mocked(spawn).mockClear();
+    streamViaAcp(MODEL, CTX, { ...baseOpts, bridgePath: "C:\\tools\\bridge.cmd" });
+    await flush();
+    const taskkillCall = vi.mocked(spawn).mock.calls.find(([cmd]) => /taskkill\.exe$/i.test(String(cmd)));
+    expect(taskkillCall).toBeDefined();
+    expect(taskkillCall?.[1]).toEqual(expect.arrayContaining(["/F", "/T", "/PID", "4242"]));
+  });
+
+  it("refuses a Windows script path containing cmd.exe expansion characters", async () => {
+    setPlatform("win32");
+    vi.mocked(spawn).mockClear();
+    const stream = streamViaAcp(MODEL, CTX, { ...baseOpts, bridgePath: "C:\\tools\\%PATH%\\bridge.cmd" }) as unknown as { _events: Array<Record<string, unknown>> };
+    await flush();
+    expect(vi.mocked(spawn)).not.toHaveBeenCalled();
+    expect(stream._events.some((e) => JSON.stringify(e).includes("cmd.exe would expand"))).toBe(true);
   });
 });

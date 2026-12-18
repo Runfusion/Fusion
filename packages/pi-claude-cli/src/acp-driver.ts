@@ -222,6 +222,7 @@ interface CachedAcpConn {
   cwd: string;
   inUse: boolean;
   router: AcpRouter;
+  viaShell: boolean;
   idleTimer?: ReturnType<typeof setTimeout>;
   // Monotonic id of the turn currently owning the connection. A stray
   // session/update from a finished turn is dropped when it no longer matches.
@@ -245,7 +246,30 @@ function evictCachedAcpConn(key: string, entry: CachedAcpConn): void {
   entry.router.onUpdate = null;
   entry.router.onPermission = null;
   entry.router.fail = null;
-  try { entry.child.kill("SIGKILL"); } catch { /* registry SIGKILL is authoritative */ }
+  killAcpChild(entry.child, entry.viaShell);
+}
+
+/**
+ * Terminate a bridge child. When it was spawned through cmd.exe (Windows
+ * script bridge), killing the shell leaves the bridge and Claude descendants
+ * running; taskkill /T tears the whole tree down. Direct spawns keep the
+ * existing SIGKILL path.
+ */
+function killAcpChild(child: ChildProcess | undefined, viaShell: boolean): void {
+  if (!child) return;
+  if (viaShell && process.platform === "win32" && child.pid) {
+    try {
+      spawn(
+        join(process.env.SystemRoot ?? "C:\\Windows", "System32", "taskkill.exe"),
+        ["/F", "/T", "/PID", String(child.pid)],
+        { stdio: "ignore", windowsHide: true },
+      ).once("error", () => {});
+      return;
+    } catch {
+      /* fall through to child.kill */
+    }
+  }
+  try { child.kill("SIGKILL"); } catch { /* registry SIGKILL is authoritative */ }
 }
 
 /**
@@ -262,6 +286,9 @@ non-Windows hosts keep the direct, shell-free spawn.
 function buildAcpBridgeSpawn(bridgePath: string, platform: NodeJS.Platform = process.platform): { command: string; shell: boolean } {
   if (platform !== "win32" || !/\.(cmd|bat)$/i.test(bridgePath)) {
     return { command: bridgePath, shell: false };
+  }
+  if (bridgePath.includes("%") || bridgePath.includes('"')) {
+    throw new Error(`ACP bridge path contains characters cmd.exe would expand: ${bridgePath}`);
   }
   return { command: `"${bridgePath}"`, shell: true };
 }
@@ -284,6 +311,7 @@ export function streamViaAcp(
         : undefined;
 
     let child: ChildProcess | undefined;
+    let viaShell = false;
     let getStderr: (() => string) | undefined;
     let ended = false;
     let turnChars = 0;
@@ -334,7 +362,7 @@ export function streamViaAcp(
         // Kills this turn's child; evicts the map key only if still current.
         evictCachedAcpConn(reuseKey, entry);
       } else {
-        try { child?.kill("SIGKILL"); } catch { /* registry SIGKILL is authoritative */ }
+        killAcpChild(child, viaShell);
       }
     };
     const armInactivity = () => {
@@ -508,6 +536,7 @@ export function streamViaAcp(
         warm.router.onPermission = handlePermission;
         warm.router.fail = failWith; // a warm-child death now fails THIS turn fast
         child = warm.child;
+        viaShell = warm.viaShell;
         onAbort = () => failWith("aborted");
         if (options.signal) options.signal.addEventListener("abort", onAbort, { once: true });
         armInactivity();
@@ -526,6 +555,7 @@ export function streamViaAcp(
         return;
       }
       const bridgeSpawn = buildAcpBridgeSpawn(options.bridgePath);
+      viaShell = bridgeSpawn.shell;
       child = spawn(bridgeSpawn.command, [], {
         stdio: ["pipe", "pipe", "pipe"],
         cwd,
@@ -578,7 +608,7 @@ export function streamViaAcp(
       // it. Only when reuse is enabled (reuseKey set) and the child is live.
       if (reuseKey) {
         myTurn = ++acpTurnCounter;
-        cacheEntry = { conn, child, acpSessionId: opened.sessionId, cwd, inUse: true, router, activeTurn: myTurn };
+        cacheEntry = { conn, child, acpSessionId: opened.sessionId, cwd, inUse: true, router, viaShell, activeTurn: myTurn };
         acpSessionCache.set(reuseKey, cacheEntry);
       }
 
