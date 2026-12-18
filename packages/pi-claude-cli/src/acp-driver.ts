@@ -252,6 +252,20 @@ function evictCachedAcpConn(key: string, entry: CachedAcpConn): void {
  * Stream a Claude response via the ACP bridge as an `AssistantMessageEventStream`.
  * Mirrors `streamViaCli`'s contract (start → deltas → done; break-early on tools).
  */
+/*
+FNXC:CliRuntime 2026-12-18-05:36:
+Node on Windows refuses to spawn .cmd/.bat files without a shell (CVE-2024-27980
+hardening). Run a Windows script bridge through cmd.exe and quote the path so a
+bridge under a directory with spaces still resolves. Native binaries and
+non-Windows hosts keep the direct, shell-free spawn.
+*/
+function buildAcpBridgeSpawn(bridgePath: string, platform: NodeJS.Platform = process.platform): { command: string; shell: boolean } {
+  if (platform !== "win32" || !/\.(cmd|bat)$/i.test(bridgePath)) {
+    return { command: bridgePath, shell: false };
+  }
+  return { command: `"${bridgePath}"`, shell: true };
+}
+
 export function streamViaAcp(
   model: Model<Api>,
   context: PiContext,
@@ -511,7 +525,13 @@ export function streamViaAcp(
         failWith(`ACP bridge path invalid (must be an absolute, existing binary): ${options.bridgePath}`);
         return;
       }
-      child = spawn(options.bridgePath, [], { stdio: ["pipe", "pipe", "pipe"], cwd, env: buildBridgeEnv(options.bridgeEnv) });
+      const bridgeSpawn = buildAcpBridgeSpawn(options.bridgePath);
+      child = spawn(bridgeSpawn.command, [], {
+        stdio: ["pipe", "pipe", "pipe"],
+        cwd,
+        env: buildBridgeEnv(options.bridgeEnv),
+        ...(bridgeSpawn.shell ? { shell: true } : {}),
+      });
       registerProcess(child);
       getStderr = captureStderr(child);
       // Stable router indirection: the long-lived connection + child handlers
