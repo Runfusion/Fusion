@@ -165,9 +165,19 @@ export class StepParserRegistry {
 /**
  * Parse `### Step N:` headings into the task step list (step-inversion U1).
  *
- * Backward compatibility is exact: an UNannotated heading parses byte-identically
- * to the legacy regex `^###\s+Step\s+\d+[^:]*:\s*(.+)$` (name = text after the
- * first colon, trimmed).
+ * Backward compatibility is exact for a well-formed heading: an UNannotated heading
+ * parses byte-identically to the legacy regex `^###\s+Step\s+\d+[^:]*:\s*(.+)$`
+ * (name = text after the first colon, trimmed).
+ *
+ * FNXC:StepHeadings 2026-12-18-02:58:
+ * A step heading is one line: `###`, spaces or tabs, `Step`, spaces or tabs, the number, a colon.
+ * A heading with no colon after the number (for example `### Step 1 - Title`) is NOT a
+ * step heading. The legacy pattern used `[^:]*`, `\s+` and `\s*`, which all match line
+ * breaks, so a heading like that used to match across lines and capture the text
+ * after the next colon anywhere in the plan (a code fence, a table row, a path
+ * fragment) as the step name. `[^:\n]*` and `[ \t]*` keep every match on one line,
+ * so a colon-less heading yields no step at all and the parse node reports
+ * "missing-implementation-steps" instead of running nonsense steps.
  *
  * Prefix annotations `### Step N (depends: 1,2): Title` use 1-based document positions.
  * Legacy suffix annotations `### Step N: Title (depends: 0)` use authored labels,
@@ -188,7 +198,7 @@ Every consumer deciding whether text is a step heading must use this matcher. A 
 matcher hid documented `(depends: …)` headings, causing false contiguity failures and empty step bodies.
 */
 export function matchStepHeadings(content: string): StepHeadingMatch[] {
-  const stepRegex = /^###\s+Step\s+\d+[^:]*:\s*(.+)$/gm;
+  const stepRegex = /^###[ \t]+Step[ \t]+\d+[^:\n]*:[ \t]*(.+)$/gm;
   const matches: StepHeadingMatch[] = [];
   let match: RegExpExecArray | null;
   while ((match = stepRegex.exec(content)) !== null) {
@@ -288,7 +298,7 @@ export function parseStepHeadings(content: string): TaskStep[] {
       || (suffix && !unambiguousLegacyLabels)) {
       throw new StepDependencyValidationError({ coordinate: "markdown-position", dependentPosition: steps.length + 1, token: entry.match, reason: "malformed", stepCount: matches.length });
     }
-    const name = annotated?.[2] ?? suffix?.[1] ?? /^###\s+Step\s+\d+[^:]*:\s*(.+)$/m.exec(entry.match)?.[1] ?? "";
+    const name = annotated?.[2] ?? suffix?.[1] ?? /^###[ \t]+Step[ \t]+\d+[^:\n]*:[ \t]*(.+)$/m.exec(entry.match)?.[1] ?? "";
     steps.push({ name: name.trim(), status: "pending" });
     pendingDependencies.push(annotated
       ? { position: steps.length, raw: annotated[1], offset: 1 }
