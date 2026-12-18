@@ -173,9 +173,15 @@ export async function recoverCompletedTask(
       re-enter so the graph can run its gates.
       */
       const hasCurrentApproval = hasCurrentCodeReviewApproval(liveForCompletenessCheck);
+      const enabledGatesSatisfied = areEnabledPreMergeWorkflowStepsSatisfied(liveForCompletenessCheck);
+      if (hasCurrentApproval && !enabledGatesSatisfied && !isFastExecutionMode(task)) {
+        executorLog.warn(
+          `${task.id}: completed recovery skipping graph re-entry on a current Code Review approval while enabled pre-merge gates lack passing evidence — handing to review; merge gates still enforce required evidence`,
+        );
+      }
       const enabledWorkflowStepsAlreadySatisfied = isFastExecutionMode(task)
         ? true
-        : hasCurrentApproval || areEnabledPreMergeWorkflowStepsSatisfied(liveForCompletenessCheck);
+        : enabledGatesSatisfied || hasCurrentApproval;
       const shouldReenterWorkflowGraph = !isFastExecutionMode(task) && !enabledWorkflowStepsAlreadySatisfied;
 
       // Run workflow steps before transitioning — fast mode still honors explicit optional-step selections.
