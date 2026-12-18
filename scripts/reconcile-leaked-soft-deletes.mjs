@@ -9,6 +9,7 @@ soft-deleted rows leaked outside 'archived' are moved to 'archived' with a
 run-audit event per repaired row.
 */
 import process from "node:process";
+import { pathToFileURL } from "node:url";
 import { openBackend, rowsOf } from "./lib/backend-db.mjs";
 
 export function parseArgs(argv = process.argv.slice(2)) {
@@ -163,7 +164,10 @@ export async function main(argv = process.argv.slice(2)) {
   }
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+// FNXC:WindowsScripts 2026-12-18-03:40: `file://${process.argv[1]}` never matches on Windows (argv[1] is a
+// `D:\...` path there), so this block silently did not run. pathToFileURL builds the URL for the
+// current platform.
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   main().catch((error) => {
     console.error(error instanceof Error ? error.message : String(error));
     process.exitCode = 1;

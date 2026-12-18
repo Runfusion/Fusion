@@ -12,7 +12,7 @@ no cancellation because validators do not mutate shared state.
 import { spawn } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 const scriptDir = dirname(fileURLToPath(import.meta.url));
 export const repoRoot = resolve(scriptDir, "..");
@@ -101,6 +101,17 @@ export async function runStaticGateChecks(checkScripts, options = {}) {
   return results;
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+/*
+FNXC:WindowsScripts 2026-12-18-03:40:
+This module must run its validators when Node was asked to run it directly. The earlier test compared
+import.meta.url with `file://${process.argv[1]}`, which never matches on Windows: argv[1] is a `D:\...` path
+there and import.meta.url is `file:///D:/...`, so the runner exited 0 without running a single validator.
+pathToFileURL builds the URL for the current platform.
+*/
+export function isDirectRun(argv1 = process.argv[1]) {
+  return Boolean(argv1) && import.meta.url === pathToFileURL(argv1).href;
+}
+
+if (isDirectRun()) {
   await runStaticGateChecks(readStaticGateChecks());
 }

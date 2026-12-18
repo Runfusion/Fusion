@@ -10,6 +10,7 @@ rows directly; only row loading touches PostgreSQL.
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 import { openBackend, rowsOf } from "./lib/backend-db.mjs";
 
 function runGit(projectRoot, args, { allowFailure = false } = {}) {
@@ -246,7 +247,10 @@ function renderSummary(report) {
   return lines.join("\n");
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+// FNXC:WindowsScripts 2026-12-18-03:40: `file://${process.argv[1]}` never matches on Windows (argv[1] is a
+// `D:\...` path there), so this block silently did not run. pathToFileURL builds the URL for the
+// current platform.
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const options = parseArgs(process.argv.slice(2));
   const report = await auditBranchCrossContamination({ projectRoot: options.projectRoot });
   const json = JSON.stringify(report, null, 2);

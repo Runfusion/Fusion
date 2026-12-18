@@ -3,9 +3,11 @@ import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath, URL } from "node:url";
 
 import {
   extractLeadingStaticGateChecks,
+  isDirectRun,
   readStaticGateChecks,
   runStaticGateChecks,
 } from "../run-static-gate-checks.mjs";
@@ -108,4 +110,12 @@ test("runStaticGateChecks reports every violating fixture validator before faili
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
+});
+
+test("isDirectRun recognises the runner's own file on every platform", () => {
+  const runnerPath = fileURLToPath(new URL("../run-static-gate-checks.mjs", import.meta.url));
+  // fileURLToPath yields a backslash path on Windows, the shape the earlier `file://${argv[1]}` test got wrong.
+  assert.equal(isDirectRun(runnerPath), true);
+  assert.equal(isDirectRun(join(tmpdir(), "some-other-script.mjs")), false);
+  assert.equal(isDirectRun(undefined), false);
 });
