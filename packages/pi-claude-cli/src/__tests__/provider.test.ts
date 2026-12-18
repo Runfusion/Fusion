@@ -1995,6 +1995,7 @@ describe("streamViaCli", { timeout: 90_000 }, () => {
       const args = (spawn as any).mock.calls[0][1] as string[];
       expect(args).toContain("--resume");
       expect(args).not.toContain("--append-system-prompt");
+      expect(args).not.toContain("--append-system-prompt-file");
 
       // Clean up
       const proc = (spawn as any).mock.results[0].value;

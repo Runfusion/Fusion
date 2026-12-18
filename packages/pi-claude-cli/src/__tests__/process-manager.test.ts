@@ -133,36 +133,34 @@ describe("spawnClaude", () => {
     expect(options.cwd).toBe("/custom/path");
   });
 
-  it("writes system prompt to temp file and passes path via --append-system-prompt", () => {
+  it("writes system prompt to a per-spawn temp file and passes path via --append-system-prompt-file", () => {
     spawnClaude("claude-sonnet-4-5-20250929", "You are a helpful assistant.");
     const args = (spawn as any).mock.calls[0][1] as string[];
-    const expectedTmpFile = `/mock-tmp/pi-claude-cli-sysprompt-${process.pid}.txt`;
+    const writtenPath = mocks.writeFileSync.mock.calls[0][0] as string;
 
-    expect(mocks.writeFileSync).toHaveBeenCalledWith(
-      expectedTmpFile,
-      "You are a helpful assistant.",
-      "utf-8",
+    expect(mocks.writeFileSync).toHaveBeenCalledWith(writtenPath, "You are a helpful assistant.", "utf-8");
+    expect(args).not.toContain("--append-system-prompt");
+    const idx = args.indexOf("--append-system-prompt-file");
+    expect(idx).toBeGreaterThan(-1);
+    expect(args[idx + 1]).toBe(writtenPath);
+    expect(writtenPath.split(/[\\/]/).pop()).toMatch(
+      new RegExp(`^pi-claude-cli-sysprompt-${process.pid}-[0-9a-f-]{36}\\.txt$`),
     );
-    expect(args).toContain("--append-system-prompt");
-    const idx = args.indexOf("--append-system-prompt");
-    expect(args[idx + 1]).toContain("pi-claude-cli-sysprompt-");
-    expect(args[idx + 1]).toBe(expectedTmpFile);
   });
 
   it("temp file contains the system prompt text", () => {
     spawnClaude("claude-sonnet-4-5-20250929", "You are a helpful assistant.");
+    const writtenPath = mocks.writeFileSync.mock.calls[0][0] as string;
 
-    expect(mocks.writeFileSync).toHaveBeenCalledWith(
-      `/mock-tmp/pi-claude-cli-sysprompt-${process.pid}.txt`,
-      "You are a helpful assistant.",
-      "utf-8",
-    );
+    expect(writtenPath).toContain(`pi-claude-cli-sysprompt-${process.pid}-`);
+    expect(mocks.writeFileSync).toHaveBeenCalledWith(writtenPath, "You are a helpful assistant.", "utf-8");
   });
 
   it("does not include --append-system-prompt when no system prompt", () => {
     spawnClaude("claude-sonnet-4-5-20250929");
     const args = (spawn as any).mock.calls[0][1] as string[];
     expect(args).not.toContain("--append-system-prompt");
+    expect(args).not.toContain("--append-system-prompt-file");
   });
 
   it("returns the spawned ChildProcess", () => {
@@ -224,7 +222,7 @@ describe("effort flag", () => {
     });
     const args = (spawn as any).mock.calls[0][1] as string[];
 
-    expect(args).toContain("--append-system-prompt");
+    expect(args).toContain("--append-system-prompt-file");
     expect(args).not.toContain("--effort");
   });
 });
@@ -538,7 +536,7 @@ describe("mcp-config flag", () => {
     });
     const args = (spawn as any).mock.calls[0][1] as string[];
 
-    expect(args).toContain("--append-system-prompt");
+    expect(args).toContain("--append-system-prompt-file");
     expect(args).toContain("--effort");
     expect(args).not.toContain("--mcp-config");
     expect(args).not.toContain("--permission-prompt-tool");
@@ -736,19 +734,27 @@ describe("cleanupSystemPromptFile", () => {
     mocks.tmpdir.mockReturnValue("/mock-tmp");
   });
 
-  it("deletes the temp file when it exists", () => {
+  it("sweeps stale files created by buildClaudeSpawnArgs once the read window passes", () => {
+    const nowSpy = vi.spyOn(Date, "now").mockReturnValue(1_000_000);
+    buildClaudeSpawnArgs("claude-sonnet-4-5-20250929", "old prompt");
+    const file = mocks.writeFileSync.mock.calls.at(-1)![0] as string;
+    nowSpy.mockReturnValue(1_000_000 + 61_000);
+
     cleanupSystemPromptFile();
 
-    expect(mocks.unlinkSync).toHaveBeenCalledWith(
-      `/mock-tmp/pi-claude-cli-sysprompt-${process.pid}.txt`,
-    );
+    expect(mocks.unlinkSync).toHaveBeenCalledWith(file);
+    nowSpy.mockRestore();
   });
 
-  it("does not throw when file does not exist", () => {
+  it("does not throw when the file no longer exists", () => {
+    const nowSpy = vi.spyOn(Date, "now").mockReturnValue(1_000_000);
+    buildClaudeSpawnArgs("claude-sonnet-4-5-20250929", "old prompt");
+    nowSpy.mockReturnValue(1_000_000 + 61_000);
     mocks.unlinkSync.mockImplementation(() => {
       throw new Error("ENOENT");
     });
 
     expect(() => cleanupSystemPromptFile()).not.toThrow();
+    nowSpy.mockRestore();
   });
 });

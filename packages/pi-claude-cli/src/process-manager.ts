@@ -10,6 +10,14 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { writeFileSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
+import { randomUUID } from "node:crypto";
+
+interface SystemPromptFileEntry {
+  createdAt: number;
+  managed: boolean;
+}
+
+const systemPromptFiles = new Map<string, SystemPromptFileEntry>();
 
 function debugLog(message: string): void {
   if (process.env.PI_CLAUDE_CLI_DEBUG !== "1") return;
@@ -20,7 +28,7 @@ function debugLog(message: string): void {
  * Spawn a Claude CLI subprocess with all required flags for stream-json communication.
  *
  * @param modelId - The model ID to pass via --model flag
- * @param systemPrompt - Optional system prompt appended via --append-system-prompt
+ * @param systemPrompt - Optional system prompt appended via --append-system-prompt-file
  * @param options - Optional cwd, AbortSignal, and effort level
  * @returns The spawned ChildProcess with piped stdin/stdout/stderr
  */
@@ -34,6 +42,19 @@ export function buildClaudeSpawnArgs(
     newSessionId?: string;
   },
 ): string[] {
+  return buildClaudeSpawnArgsInternal(modelId, systemPrompt, options).args;
+}
+
+function buildClaudeSpawnArgsInternal(
+  modelId: string,
+  systemPrompt?: string,
+  options?: {
+    effort?: string;
+    mcpConfigPath?: string;
+    resumeSessionId?: string;
+    newSessionId?: string;
+  },
+): { args: string[]; systemPromptFile?: string } {
   const args = [
     "-p",
     "--input-format",
@@ -54,15 +75,22 @@ export function buildClaudeSpawnArgs(
     args.push("--session-id", options.newSessionId);
   }
 
+  let systemPromptFile: string | undefined;
   if (systemPrompt) {
-    // Write system prompt to a temp file to avoid ENAMETOOLONG on Windows.
-    // Claude CLI's --append-system-prompt accepts a file path or literal text.
-    const tmpFile = join(
+    /*
+    FNXC:CliRuntime 2026-12-18-05:36:
+    Claude CLI's --append-system-prompt takes literal prompt text, not a file path;
+    passing the temp path made Claude see only a filename instead of the prompt.
+    Pass the file through --append-system-prompt-file and give every spawn its own
+    file so concurrent sessions in one process cannot overwrite each other's prompt.
+    */
+    systemPromptFile = join(
       tmpdir(),
-      `pi-claude-cli-sysprompt-${process.pid}.txt`,
+      `pi-claude-cli-sysprompt-${process.pid}-${randomUUID()}.txt`,
     );
-    writeFileSync(tmpFile, systemPrompt, "utf-8");
-    args.push("--append-system-prompt", tmpFile);
+    writeFileSync(systemPromptFile, systemPrompt, "utf-8");
+    systemPromptFiles.set(systemPromptFile, { createdAt: Date.now(), managed: false });
+    args.push("--append-system-prompt-file", systemPromptFile);
   }
 
   if (options?.effort) {
@@ -73,7 +101,7 @@ export function buildClaudeSpawnArgs(
     args.push("--mcp-config", options.mcpConfigPath);
   }
 
-  return args;
+  return { args, systemPromptFile };
 }
 
 export function spawnClaude(
@@ -88,32 +116,64 @@ export function spawnClaude(
     newSessionId?: string;
   },
 ): ChildProcess {
-  const args = buildClaudeSpawnArgs(modelId, systemPrompt, {
+  const { args, systemPromptFile } = buildClaudeSpawnArgsInternal(modelId, systemPrompt, {
     effort: options?.effort,
     mcpConfigPath: options?.mcpConfigPath,
     resumeSessionId: options?.resumeSessionId,
     newSessionId: options?.newSessionId,
   });
 
-  const proc = spawn("claude", args, {
-    stdio: ["pipe", "pipe", "pipe"],
-    cwd: options?.cwd ?? process.cwd(),
-  });
+  let proc: ChildProcess;
+  try {
+    proc = spawn("claude", args, {
+      stdio: ["pipe", "pipe", "pipe"],
+      cwd: options?.cwd ?? process.cwd(),
+    }) as ChildProcess;
+  } catch (err) {
+    if (systemPromptFile) removeSystemPromptFile(systemPromptFile);
+    throw err;
+  }
+
+  if (systemPromptFile) {
+    const entry = systemPromptFiles.get(systemPromptFile);
+    if (entry) entry.managed = true;
+    const remove = () => removeSystemPromptFile(systemPromptFile);
+    proc.once("exit", remove);
+    proc.once("error", remove);
+  }
 
   debugLog(`spawnClaude: pid=${proc.pid} model=${modelId}`);
 
-  return proc as ChildProcess;
+  return proc;
+}
+
+function removeSystemPromptFile(file: string): void {
+  systemPromptFiles.delete(file);
+  try {
+    unlinkSync(file);
+  } catch {
+    // File doesn't exist or already deleted — ignore
+  }
 }
 
 /**
- * Clean up the temp system prompt file created by spawnClaude.
+ * Clean up temp system prompt files created by spawnClaude that are no longer
+ * attached to a running child. Files owned by a spawned process are removed on
+ * that child's exit; this sweep is the fallback for callers of
+ * buildClaudeSpawnArgs that never spawn, and for files left behind on crash.
  * Safe to call multiple times or when no file exists.
  */
 export function cleanupSystemPromptFile(): void {
-  try {
-    unlinkSync(join(tmpdir(), `pi-claude-cli-sysprompt-${process.pid}.txt`));
-  } catch {
-    // File doesn't exist or already deleted — ignore
+  /*
+  FNXC:CliRuntime 2026-12-18-05:36:
+  A file owned by a live spawn must stay until its claude process exits, so a
+  finishing turn never deletes another slow-starting turn's prompt. Only
+  unmanaged files older than the 60s CLI startup read window are swept here.
+  */
+  const cutoff = Date.now() - 60_000;
+  for (const [file, entry] of systemPromptFiles) {
+    if (entry.managed || entry.createdAt > cutoff) continue;
+    removeSystemPromptFile(file);
   }
 }
 
