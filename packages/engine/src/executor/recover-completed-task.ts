@@ -15,7 +15,10 @@ import { executorLog } from "../logger.js";
 import type { EngineRunContext } from "../util/run-audit.js";
 import { resolveAuthoritativeExternalExecutionRoute } from "./resolve-authoritative-external-execution-route.js";
 import { isTaskWorkComplete } from "./task-predicates.js";
-import { areEnabledPreMergeWorkflowStepsSatisfied } from "./workflow-step-satisfaction.js";
+import {
+  areEnabledPreMergeWorkflowStepsSatisfied,
+  hasCurrentCodeReviewApproval,
+} from "./workflow-step-satisfaction.js";
 
 export type RecoverCompletedTaskDeps = {
   store: TaskStore;
@@ -161,9 +164,25 @@ export async function recoverCompletedTask(
       completed Fast card must not re-enter solely to run a gate its route intentionally omits;
       its normal graph pass records skipped evidence before merge instead.
       */
+      /*
+      FNXC:WorkflowReviewSeal 2026-12-18-07:29:
+      A current Code Review APPROVE seals the tree; re-entering the graph at the card's column
+      replays write-capable pre-review nodes that the seal refuses (`workspace-review-seal-required`),
+      failing the card in place and looping every maintenance interval. Completed work under
+      a current approval is handed to review like the gates-satisfied case; stale approvals still
+      re-enter so the graph can run its gates.
+      */
+      const approvalSnapshot = await deps.store.getTask(task.id).catch(() => undefined);
+      const hasCurrentApproval = hasCurrentCodeReviewApproval(approvalSnapshot);
+      const enabledGatesSatisfied = areEnabledPreMergeWorkflowStepsSatisfied(liveForCompletenessCheck);
+      if (hasCurrentApproval && !enabledGatesSatisfied && !isFastExecutionMode(task)) {
+        executorLog.warn(
+          `${task.id}: completed recovery skipping graph re-entry on a current Code Review approval while enabled pre-merge gates lack passing evidence — handing to review; merge gates still enforce required evidence`,
+        );
+      }
       const enabledWorkflowStepsAlreadySatisfied = isFastExecutionMode(task)
         ? true
-        : areEnabledPreMergeWorkflowStepsSatisfied(liveForCompletenessCheck);
+        : enabledGatesSatisfied || hasCurrentApproval;
       const shouldReenterWorkflowGraph = !isFastExecutionMode(task) && !enabledWorkflowStepsAlreadySatisfied;
 
       // Run workflow steps before transitioning — fast mode still honors explicit optional-step selections.
@@ -176,7 +195,11 @@ export async function recoverCompletedTask(
         the completed run make parse fail with pin-mismatch. Hand off to review
         instead, which is the same terminal seam the completed graph reached.
         */
-        executorLog.log(`${task.id}: completed recovery found satisfied workflow gates — skipping graph re-entry`);
+        executorLog.log(
+          `${task.id}: completed recovery found ${
+            hasCurrentApproval ? "a current Code Review approval" : "satisfied workflow gates"
+          } — skipping graph re-entry`,
+        );
       } else if (shouldReenterWorkflowGraph) {
         if (await deps.shouldDeferCompletionForGlobalPause(task.id, "before workflow-graph re-entry during completed-task recovery")) {
             return false;
