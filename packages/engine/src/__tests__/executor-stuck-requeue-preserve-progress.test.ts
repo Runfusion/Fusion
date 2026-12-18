@@ -28,6 +28,8 @@ function task(overrides: Partial<Task> = {}): Task {
 
 function harness(subject: Task) {
   const reexecuteTaskInPlace = vi.fn(async () => undefined);
+  const stuckSessionInPlaceResume = new Set<string>();
+  const graphRouting = new Set<string>([subject.id]);
   const store = {
     getTask: vi.fn(async () => subject),
     updateTask: vi.fn(async (_id: string, patch: Partial<Task>) => Object.assign(subject, patch)),
@@ -40,11 +42,13 @@ function harness(subject: Task) {
     executing: new Set([subject.id]),
     loopRecoveryState: new Map(),
     terminateAllChildren: vi.fn(async () => undefined),
-    awaitAbortInFlightTaskWork: vi.fn(async () => undefined),
+    awaitAbortInFlightTaskWork: vi.fn(async () => { graphRouting.delete(subject.id); }),
     clearPausedAborted: vi.fn(),
     reexecuteTaskInPlace,
+    stuckSessionInPlaceResume,
+    graphRouting,
   };
-  return { deps, store, reexecuteTaskInPlace };
+  return { deps, store, reexecuteTaskInPlace, stuckSessionInPlaceResume };
 }
 
 afterEach(() => vi.useRealTimers());
@@ -61,7 +65,7 @@ describe("stuck-session in-place resume", () => {
       worktree: subject.worktree,
       branch: subject.branch,
     };
-    const { deps, reexecuteTaskInPlace } = harness(subject);
+    const { deps, reexecuteTaskInPlace, stuckSessionInPlaceResume } = harness(subject);
 
     markStuckAborted(deps as never, subject.id);
     await vi.advanceTimersByTimeAsync(60_000);
@@ -69,6 +73,7 @@ describe("stuck-session in-place resume", () => {
     expect(subject).toMatchObject({ ...before, status: null, error: null });
     expect(reexecuteTaskInPlace).toHaveBeenCalledOnce();
     expect(reexecuteTaskInPlace).toHaveBeenCalledWith(subject.id);
+    expect(stuckSessionInPlaceResume.has(subject.id)).toBe(true);
     expect(deps.executing.has(subject.id)).toBe(false);
   });
 
