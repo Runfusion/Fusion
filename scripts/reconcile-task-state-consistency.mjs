@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import process from "node:process";
+import { pathToFileURL } from "node:url";
 import { openBackend, importCore } from "./lib/backend-db.mjs";
 
 const DEFAULT_NOTE = "FN-4000 reconciliation: cleared stale transient failure state using TaskStore done-normalization so database and task JSON remain synchronized.";
@@ -125,7 +126,10 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
   }
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+// FNXC:WindowsScripts 2026-12-18-03:40: `file://${process.argv[1]}` never matches on Windows (argv[1] is a
+// `D:\...` path there), so this block silently did not run. pathToFileURL builds the URL for the
+// current platform.
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   main().then((code) => {
     process.exitCode = code;
   }).catch((error) => {

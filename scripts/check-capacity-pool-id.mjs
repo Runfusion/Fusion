@@ -9,18 +9,21 @@ packages/engine/src/__tests__/capacity-pool-id-check.test.ts.
 Wired into `pretest`, `pretest:full`, and the blocking `test:gate`.
 */
 import { readFileSync } from "node:fs";
-import { execSync } from "node:child_process";
+import { execFileSync } from "node:child_process";
 
 import { findViolations, RESOLVER } from "./lib/capacity-pool-id-check.mjs";
 
 let files;
 try {
-  files = execSync("git ls-files 'packages/*/src/**/*.ts' 'packages/*/src/*.ts'", {
+  // FNXC:WindowsScripts 2026-12-18-03:40: execSync runs through cmd.exe on Windows, which passes single quotes on
+  // to git as part of the pathspec. The quoted globs then matched no file and this validator refused to run.
+  // execFileSync hands the pathspecs to git without a shell. `-z` separates the paths with NUL, so git does
+  // not quote a path that contains spaces or characters outside ASCII.
+  files = execFileSync("git", ["ls-files", "-z", "packages/*/src/**/*.ts", "packages/*/src/*.ts"], {
     encoding: "utf8",
     maxBuffer: 64 * 1024 * 1024,
   })
-    .split("\n")
-    .map((f) => f.trim())
+    .split("\0")
     .filter(Boolean)
     // Test sources are excluded using the repo's own guideline shape — the
     // `{test,spec}.{ts,tsx}` family — because the earlier `.test.ts`-only suffix

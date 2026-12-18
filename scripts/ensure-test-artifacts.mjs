@@ -3,6 +3,7 @@
 import { existsSync, mkdirSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
+import { pathToFileURL } from "node:url";
 import {
   computeContentHash,
   defaultGitRunner,
@@ -408,7 +409,9 @@ function run(
     readdirFn = readdirSync,
   } = {},
 ) {
-  const result = spawnFn(command, args, { cwd, stdio: "inherit" });
+// FNXC:WindowsScripts 2026-12-18-05:20: pnpm is a .cmd shim on Windows, which a shell-free spawn cannot start. The build script in this
+// directory already launches pnpm through a shell there; do the same.
+  const result = spawnFn(command, args, { cwd, stdio: "inherit", shell: process.platform === "win32" });
   if (result.status !== 0) {
     const filterCommand = `${command} ${args.join(" ")}`;
     const packageNames = args.filter((entry, index) => args[index - 1] === "--filter");
@@ -539,7 +542,10 @@ export function seedArtifactCache(rootDir = process.cwd(), existsFn = existsSync
   return present.map((pkg) => pkg.name);
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+// FNXC:WindowsScripts 2026-12-18-03:40: `file://${process.argv[1]}` never matches on Windows (argv[1] is a
+// `D:\...` path there), so this block silently did not run. pathToFileURL builds the URL for the
+// current platform.
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const argv = process.argv.slice(2);
   if (argv.includes("--print-source-hash")) {
     const hash = computeCombinedSourceHash();

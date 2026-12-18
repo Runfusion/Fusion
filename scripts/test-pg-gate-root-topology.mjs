@@ -10,7 +10,7 @@ unless global preflight completes and both real canaries report their transactio
 import { spawn } from "node:child_process";
 import { readFileSync, rmSync } from "node:fs";
 import { dirname, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { stripVTControlCharacters } from "node:util";
 
 const scriptDir = dirname(fileURLToPath(import.meta.url));
@@ -107,7 +107,9 @@ export function runRootGate({ evidencePath, root = repoRoot, spawnImpl = spawn, 
         FUSION_PG_TEST_TIMEOUT_BOUNDARY_OBSERVER: "1",
         FUSION_PG_TEST_TIMEOUT_BOUNDARY_OBSERVER_LOG: resolvedEvidencePath,
       },
-      shell: false,
+      // FNXC:WindowsScripts 2026-12-18-05:20: pnpm is a .cmd shim on Windows, which a shell-free spawn cannot start. The build script in this
+// directory already launches pnpm through a shell there; do the same.
+      shell: process.platform === "win32",
       stdio: ["ignore", "pipe", "pipe"],
     });
     let output = "";
@@ -141,7 +143,10 @@ function readEvidenceArgument(args) {
   return position >= 0 ? args[position + 1] : undefined;
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+// FNXC:WindowsScripts 2026-12-18-03:40: `file://${process.argv[1]}` never matches on Windows (argv[1] is a
+// `D:\...` path there), so this block silently did not run. pathToFileURL builds the URL for the
+// current platform.
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const evidencePath = readEvidenceArgument(process.argv.slice(2));
   if (!evidencePath) {
     console.error("Usage: node scripts/test-pg-gate-root-topology.mjs --evidence <absolute-path>");

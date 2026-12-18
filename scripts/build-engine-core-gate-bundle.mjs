@@ -32,7 +32,7 @@
  */
 
 import { build } from "esbuild";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { dirname, resolve } from "node:path";
 import { writeFileSync, mkdirSync } from "node:fs";
 
@@ -163,7 +163,10 @@ export async function setup() {
 
 // Allow direct invocation for manual measurement / debugging:
 //   node scripts/build-engine-core-gate-bundle.mjs
-if (import.meta.url === `file://${process.argv[1]}`) {
+// FNXC:WindowsScripts 2026-12-18-03:40: `file://${process.argv[1]}` never matches on Windows (argv[1] is a
+// `D:\...` path there), so this block silently did not run. pathToFileURL builds the URL for the
+// current platform.
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const started = Date.now();
   const metafile = await buildCoreGateBundle();
   const elapsedMs = Date.now() - started;

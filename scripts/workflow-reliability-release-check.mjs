@@ -3,7 +3,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { spawn } from "node:child_process";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 const currentFilePath = fileURLToPath(import.meta.url);
 const repoRoot = path.resolve(path.dirname(currentFilePath), "..");
@@ -139,7 +139,9 @@ export function planCommands(manifest) {
 
 function runProcess(command, args, { cwd, timeoutMs, stdout = process.stdout, stderr = process.stderr } = {}) {
   return new Promise((resolve) => {
-    const child = spawn(command, args, { cwd, shell: false, detached: false, stdio: ["ignore", "pipe", "pipe"] });
+    // FNXC:WindowsScripts 2026-12-18-05:20: pnpm is a .cmd shim on Windows, which a shell-free spawn cannot start. The build script in this
+// directory already launches pnpm through a shell there; do the same.
+    const child = spawn(command, args, { cwd, shell: process.platform === "win32", detached: false, stdio: ["ignore", "pipe", "pipe"] });
     let stdoutText = "";
     let stderrText = "";
     let timedOut = false;
@@ -306,7 +308,10 @@ export async function main(argv = process.argv.slice(2), { rootDir = repoRoot, s
   return summary.ok ? 0 : 1;
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+// FNXC:WindowsScripts 2026-12-18-03:40: `file://${process.argv[1]}` never matches on Windows (argv[1] is a
+// `D:\...` path there), so this block silently did not run. pathToFileURL builds the URL for the
+// current platform.
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const exitCode = await main();
   process.exitCode = exitCode;
 }
