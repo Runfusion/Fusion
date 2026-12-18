@@ -117,6 +117,7 @@ function scheduleInPlaceResumeAfterGraphClaim(
           }
           return;
         }
+        const terminalColumns = await resolveTerminalColumnsFor(deps.store, taskId);
         const [resumeTask, settings] = await Promise.all([deps.store.getTask(taskId), deps.store.getSettings()]);
         const resumeFailureState = resumeTask as Task & { lastError?: unknown; failureReason?: unknown };
         if (
@@ -132,7 +133,7 @@ function scheduleInPlaceResumeAfterGraphClaim(
           || resumeFailureState.lastError != null
           || resumeFailureState.failureReason != null
           || resumeTask.column !== wipColumn
-          || (await resolveTerminalColumnsFor(deps.store, taskId)).includes(resumeTask.column)
+          || terminalColumns.includes(resumeTask.column)
           || deps.executing.has(taskId)
           || deps.activeSessions.has(taskId)
           || deps.activeStepExecutors.has(taskId)
@@ -1217,22 +1218,27 @@ export async function handleGraphFailure(
         && !live.deletedAt
       ) {
         deps.stuckSessionInPlaceResume.delete(task.id);
+        /* Arm the guarded retry before the awaited recovery writes so a write rejection cannot strand the card. */
+        scheduleInPlaceResumeAfterGraphClaim(deps, task.id, wipColumn);
         const benignMessage = `Auto-recovered: workflow graph step node '${failedNode}' ended after the executor re-queued the task in place (${failureValue ?? "no-value"}) — stuck-session recovery preserved`;
         executorLog.log(`${task.id}: ${benignMessage}`);
-        await deps.store.logEntry(task.id, benignMessage, undefined, deps.getRunContextFor(task.id));
-        if (live.status != null || live.error != null) {
-          const fencedClear = (current: Task | undefined) => {
-            if (!current || current.deletedAt || current.paused || current.userPaused || current.column !== wipColumn) return null;
-            if (current.status == null && current.error == null) return null;
-            return { status: null, error: null };
-          };
-          if (typeof deps.store.updateTaskAtomic === "function") {
-            await deps.store.updateTaskAtomic(task.id, fencedClear, deps.getRunContextFor(task.id));
-          } else {
-            await deps.store.updateTask(task.id, { status: null, error: null }, deps.getRunContextFor(task.id));
+        try {
+          await deps.store.logEntry(task.id, benignMessage, undefined, deps.getRunContextFor(task.id));
+          if (live.status != null || live.error != null) {
+            const fencedClear = (current: Task | undefined) => {
+              if (!current || current.deletedAt || current.paused || current.userPaused || current.column !== wipColumn) return null;
+              if (current.status == null && current.error == null) return null;
+              return { status: null, error: null };
+            };
+            if (typeof deps.store.updateTaskAtomic === "function") {
+              await deps.store.updateTaskAtomic(task.id, fencedClear, deps.getRunContextFor(task.id));
+            } else {
+              await deps.store.updateTask(task.id, { status: null, error: null }, deps.getRunContextFor(task.id));
+            }
           }
+        } catch (writeErr) {
+          executorLog.warn(`${task.id}: in-place stuck-session recovery log/status write failed after retry was armed: ${writeErr instanceof Error ? writeErr.message : String(writeErr)}`);
         }
-        scheduleInPlaceResumeAfterGraphClaim(deps, task.id, wipColumn);
         await deps.persistTokenUsage(task.id);
         return;
       }
