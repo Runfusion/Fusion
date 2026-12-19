@@ -1265,6 +1265,16 @@ export interface Task {
   /** Compact execution-progress snapshot captured at the last execute-node
    *  self-requeue (current step + step statuses) for FN-7863 loop detection. */
   executeRequeueLoopSignature?: string;
+  /**
+   * FNXC:CompletedRecoveryLoop 2026-12-19-02:20:
+   * Consecutive completed-task recovery graph re-entries observed with the same
+   * failure/progress signature. Capped before re-entry so a completed card whose
+   * graph keeps failing on the same stale-base or conflict reason stops running
+   * agents and parks with a clear operator-visible reason instead of looping.
+   */
+  completedRecoveryLoopCount?: number;
+  /** Failure/progress snapshot that identifies one repeated completed-recovery loop. */
+  completedRecoveryLoopSignature?: string;
   /** Number of times workflow remediation has auto-revived this task after
    *  failed pre-merge review feedback. Incremented each time the engine sends the
    *  task back with failure feedback injected. Capped only when the workflow step

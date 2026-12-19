@@ -129,6 +129,8 @@ export function rowToTask(row: TaskRow): Task {
     resumeLimboStepSignature: row.resumeLimboStepSignature || undefined,
     executeRequeueLoopCount: row.executeRequeueLoopCount ?? undefined,
     executeRequeueLoopSignature: row.executeRequeueLoopSignature || undefined,
+    completedRecoveryLoopCount: row.completedRecoveryLoopCount ?? undefined,
+    completedRecoveryLoopSignature: row.completedRecoveryLoopSignature || undefined,
     postReviewFixCount: row.postReviewFixCount ?? undefined,
     planReviewReplanCount: row.planReviewReplanCount ?? undefined,
     recoveryRetryCount: row.recoveryRetryCount ?? undefined,

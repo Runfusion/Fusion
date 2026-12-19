@@ -88,6 +88,8 @@ export async function parkCompletedBlockedTask(
     error: null,
     executeRequeueLoopCount: null,
     executeRequeueLoopSignature: null,
+    completedRecoveryLoopCount: null,
+    completedRecoveryLoopSignature: null,
   }, deps.getRunContextFor(task.id));
   executorLog.log(`${task.id}: ${message}`);
   await deps.store.logEntry(task.id, message, undefined, deps.getRunContextFor(task.id));

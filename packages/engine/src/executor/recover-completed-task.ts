@@ -6,6 +6,7 @@
 import { existsSync } from "node:fs";
 import type { Task, TaskStore } from "@fusion/core";
 import {
+  COMPLETED_RECOVERY_LOOP_PAUSE_REASON,
   evaluateCompletedPromotionFailureProvenance,
   evaluateSkipBypassTaint,
   isFastExecutionMode,
@@ -16,6 +17,36 @@ import type { EngineRunContext } from "../util/run-audit.js";
 import { resolveAuthoritativeExternalExecutionRoute } from "./resolve-authoritative-external-execution-route.js";
 import { isTaskWorkComplete } from "./task-predicates.js";
 import { areEnabledPreMergeWorkflowStepsSatisfied } from "./workflow-step-satisfaction.js";
+import { getActivePrincipalHoldCooldown } from "./execute-workflow-graph.js";
+
+/**
+ * FNXC:CompletedRecoveryLoop 2026-12-19-02:20:
+ * A completed card whose workflow-graph re-entry keeps failing on the same stale-base or
+ * unresolved-conflict reason (for example a close-out commit that cannot be rebased onto a
+ * moved main, so the project gate fails again on every pass and its remediation prompt adds
+ * another commit) was re-dispatched by self-healing every maintenance interval forever.
+ * Bound consecutive identical-signature re-entries and park the card with a clear reason.
+ */
+export const MAX_COMPLETED_RECOVERY_REENTRIES = 3;
+
+type CompletedRecoveryLoopSnapshot = Pick<
+  Task,
+  "column" | "error" | "steps" | "workflowStepResults" | "workflowIrPinNodeId"
+>;
+
+export function buildCompletedRecoveryLoopSignature(task: CompletedRecoveryLoopSnapshot): string {
+  const steps = (task.steps ?? []).map((step) => step.status ?? "unknown").join(",");
+  const results = (task.workflowStepResults ?? [])
+    .map((result) => `${result.workflowStepId ?? result.workflowStepName ?? ""}:${result.status ?? ""}:${result.verdict ?? ""}`)
+    .join(",");
+  return JSON.stringify({
+    column: task.column ?? "",
+    error: (task.error ?? "").replace(/\s+/g, " ").trim().slice(0, 300),
+    steps,
+    results,
+    pin: task.workflowIrPinNodeId ?? "",
+  });
+}
 
 export type RecoverCompletedTaskDeps = {
   store: TaskStore;
@@ -58,6 +89,10 @@ export async function recoverCompletedTask(
       || deps.processWideGraphRouting.has(task.id)
     ) {
       executorLog.debug(`${task.id}: skipping recoverCompletedTask — task has active execution in flight`);
+      return false;
+    }
+    if (task.paused === true || task.userPaused === true) {
+      executorLog.debug(`${task.id}: skipping recoverCompletedTask — task is paused`);
       return false;
     }
 
@@ -179,6 +214,65 @@ export async function recoverCompletedTask(
         executorLog.log(`${task.id}: completed recovery found satisfied workflow gates — skipping graph re-entry`);
       } else if (shouldReenterWorkflowGraph) {
         if (await deps.shouldDeferCompletionForGlobalPause(task.id, "before workflow-graph re-entry during completed-task recovery")) {
+            return false;
+          }
+          /*
+          FNXC:CompletedRecoveryLoop 2026-12-19-02:20:
+          Count consecutive re-entries that observe the same failure/progress signature. A graph
+          re-entry that advances the card (moves it to review, records a gate result, or changes
+          the failure reason) resets the streak; an unchanged failed completed card stops after
+          MAX_COMPLETED_RECOVERY_REENTRIES instead of re-running agents on every sweep.
+          */
+          if (getActivePrincipalHoldCooldown(task.id)) {
+            executorLog.debug(`${task.id}: skipping recoverCompletedTask — workflow principal hold cooling down`);
+            return false;
+          }
+          const loopSnapshot = liveForCompletenessCheck ?? task;
+          const loopSignature = buildCompletedRecoveryLoopSignature(loopSnapshot);
+          const failedNode = loopSnapshot.error?.match(/at node '([^']+)'/)?.[1];
+          const terminalError = `COMPLETED_RECOVERY_LOOP_EXHAUSTED: completed-task recovery re-entered the workflow graph ${MAX_COMPLETED_RECOVERY_REENTRIES} times with no forward progress${failedNode ? ` at node '${failedNode}'` : ""}. No further automatic recovery will run; resolve the branch/base conflict or stale work, then retry the task.`;
+          let streakDecision: "counted" | "parked" | null = null;
+          await deps.store.updateTaskAtomic(task.id, (current) => {
+            if (
+              !current
+              || current.deletedAt
+              || current.paused === true
+              || current.userPaused === true
+              || current.column !== loopSnapshot.column
+              || buildCompletedRecoveryLoopSignature(current) !== loopSignature
+            ) return null;
+            const nextLoopCount = current.completedRecoveryLoopSignature === loopSignature
+              ? (current.completedRecoveryLoopCount ?? 0) + 1
+              : 1;
+            if (nextLoopCount > MAX_COMPLETED_RECOVERY_REENTRIES) {
+              streakDecision = "parked";
+              return {
+                status: "failed",
+                error: terminalError,
+                paused: true,
+                pausedReason: COMPLETED_RECOVERY_LOOP_PAUSE_REASON,
+                completedRecoveryLoopCount: nextLoopCount,
+                completedRecoveryLoopSignature: loopSignature,
+              };
+            }
+            streakDecision = "counted";
+            return {
+              completedRecoveryLoopCount: nextLoopCount,
+              completedRecoveryLoopSignature: loopSignature,
+            };
+          }, deps.getRunContextFor(task.id));
+          if (streakDecision === null) {
+            executorLog.debug(`${task.id}: skipping completed-recovery graph re-entry — task changed during recovery`);
+            return false;
+          }
+          if (streakDecision === "parked") {
+            await deps.store.logEntry(
+              task.id,
+              terminalError,
+              loopSnapshot.error ?? undefined,
+              deps.getRunContextFor(task.id),
+            ).catch(() => undefined);
+            executorLog.warn(`${task.id}: ${terminalError}`);
             return false;
           }
           /*
@@ -308,6 +402,10 @@ export async function recoverCompletedTask(
       completionTask = await deps.store.moveTask(task.id, plannerLanes.wip as string);
     }
     await deps.handoffTaskToReview(completionTask, "completed-task-recovered");
+    await deps.store.updateTask(task.id, {
+      completedRecoveryLoopCount: 0,
+      completedRecoveryLoopSignature: null,
+    }, deps.getRunContextFor(task.id)).catch(() => undefined);
     if (promotedFromPlannerColumn) {
       deps.recoveringCompleted.delete(task.id);
     }
