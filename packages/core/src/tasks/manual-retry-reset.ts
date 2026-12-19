@@ -3,6 +3,7 @@ import type { TaskStore } from "../store.js";
 
 export const IN_REVIEW_STALL_DEADLOCK_PAUSE_REASON = "in-review-stall-deadlock";
 export const BRANCH_CONFLICT_UNRECOVERABLE_PAUSE_REASON = "branch-conflict-unrecoverable";
+export const COMPLETED_RECOVERY_LOOP_PAUSE_REASON = "completed-recovery-loop-exhausted";
 
 export const MANUAL_RETRY_RESET_COUNTER_KEYS = [
   "stuckKillCount",
@@ -38,6 +39,7 @@ export function buildAutoPauseClearPatch(
     && (
       task.pausedReason === IN_REVIEW_STALL_DEADLOCK_PAUSE_REASON
       || task.pausedReason === BRANCH_CONFLICT_UNRECOVERABLE_PAUSE_REASON
+      || task.pausedReason === COMPLETED_RECOVERY_LOOP_PAUSE_REASON
     )
   ) {
     return {

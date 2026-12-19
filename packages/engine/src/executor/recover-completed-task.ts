@@ -6,6 +6,7 @@
 import { existsSync } from "node:fs";
 import type { Task, TaskStore } from "@fusion/core";
 import {
+  COMPLETED_RECOVERY_LOOP_PAUSE_REASON,
   evaluateCompletedPromotionFailureProvenance,
   evaluateSkipBypassTaint,
   isFastExecutionMode,
@@ -16,6 +17,7 @@ import type { EngineRunContext } from "../util/run-audit.js";
 import { resolveAuthoritativeExternalExecutionRoute } from "./resolve-authoritative-external-execution-route.js";
 import { isTaskWorkComplete } from "./task-predicates.js";
 import { areEnabledPreMergeWorkflowStepsSatisfied } from "./workflow-step-satisfaction.js";
+import { getActivePrincipalHoldCooldown } from "./execute-workflow-graph.js";
 
 /**
  * FNXC:CompletedRecoveryLoop 2026-12-19-02:20:
@@ -26,7 +28,6 @@ import { areEnabledPreMergeWorkflowStepsSatisfied } from "./workflow-step-satisf
  * Bound consecutive identical-signature re-entries and park the card with a clear reason.
  */
 export const MAX_COMPLETED_RECOVERY_REENTRIES = 3;
-export const COMPLETED_RECOVERY_LOOP_PAUSE_REASON = "completed-recovery-loop-exhausted";
 
 type CompletedRecoveryLoopSnapshot = Pick<
   Task,
@@ -222,6 +223,10 @@ export async function recoverCompletedTask(
           the failure reason) resets the streak; an unchanged failed completed card stops after
           MAX_COMPLETED_RECOVERY_REENTRIES instead of re-running agents on every sweep.
           */
+          if (getActivePrincipalHoldCooldown(task.id)) {
+            executorLog.debug(`${task.id}: skipping recoverCompletedTask — workflow principal hold cooling down`);
+            return false;
+          }
           const loopSnapshot = liveForCompletenessCheck ?? task;
           const loopSignature = buildCompletedRecoveryLoopSignature(loopSnapshot);
           const failedNode = loopSnapshot.error?.match(/at node '([^']+)'/)?.[1];

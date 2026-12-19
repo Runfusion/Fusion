@@ -324,6 +324,14 @@ export async function pauseTaskImpl(store: TaskStore, id: string, paused: boolea
         task.pausedByAgentId = undefined;
         task.userPaused = undefined;
         task.pausedReason = undefined;
+        /*
+        FNXC:CompletedRecoveryLoop 2026-12-19-02:20:
+        An operator unpause is an explicit resume of a paused card; clear the completed-recovery
+        loop streak here too so an unpause that arrives without in-memory pause history (e.g.
+        after an engine restart) still starts with a fresh recovery budget.
+        */
+        task.completedRecoveryLoopCount = undefined;
+        task.completedRecoveryLoopSignature = undefined;
       }
       // When pausing an in-progress/in-review task, set status so the UI can show the state.
       // When unpausing, clear the "paused" status.

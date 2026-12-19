@@ -41,6 +41,17 @@ describe("buildAutoPauseClearPatch", () => {
     });
   });
 
+  it("clears the completed-recovery loop auto-pause for a fresh retry", () => {
+    expect(buildAutoPauseClearPatch({
+      paused: true,
+      userPaused: undefined,
+      pausedReason: "completed-recovery-loop-exhausted",
+    })).toEqual({
+      paused: false,
+      pausedReason: null,
+    });
+  });
+
   it("does not clear an unrelated automatic pause reason", () => {
     expect(buildAutoPauseClearPatch({
       paused: true,
