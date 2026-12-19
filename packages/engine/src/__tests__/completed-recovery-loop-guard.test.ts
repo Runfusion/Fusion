@@ -86,7 +86,8 @@ function harness(taskOverrides: Record<string, unknown> = {}) {
   const handoffTaskToReview = vi
     .spyOn(executor as unknown as { handoffTaskToReview: (...a: unknown[]) => Promise<unknown> }, "handoffTaskToReview")
     .mockResolvedValue(undefined);
-  vi.spyOn(executor as unknown as { captureModifiedFiles: (...a: unknown[]) => Promise<string[]> }, "captureModifiedFiles")
+  const captureModifiedFiles = vi
+    .spyOn(executor as unknown as { captureModifiedFiles: (...a: unknown[]) => Promise<string[]> }, "captureModifiedFiles")
     .mockResolvedValue([]);
   vi.spyOn(executor as unknown as { shouldDeferCompletionForGlobalPause: (...a: unknown[]) => Promise<boolean> }, "shouldDeferCompletionForGlobalPause")
     .mockResolvedValue(false);
@@ -102,6 +103,7 @@ function harness(taskOverrides: Record<string, unknown> = {}) {
     executor,
     executeWorkflowGraph,
     handoffTaskToReview,
+    captureModifiedFiles,
     task: () => task,
     setGraphError: (next: string) => { graphError = next; task = { ...task, status: "failed", error: next }; },
   };
@@ -160,6 +162,20 @@ describe("completed-task recovery loop guard", () => {
     expect(h.executeWorkflowGraph).toHaveBeenCalledTimes(3);
     expect(h.task().completedRecoveryLoopCount).toBe(1);
     expect(h.task().paused).toBeUndefined();
+  });
+
+  it("does not re-enter when the atomic streak update is rejected by a newer task state", async () => {
+    const h = harness();
+    h.captureModifiedFiles.mockImplementationOnce(async () => {
+      // Another writer changes the failure state after the recovery snapshot was taken.
+      h.task().error = "Workflow graph terminated with failure at node 'script-gate'";
+      return [];
+    });
+
+    const recovered = await h.executor.recoverCompletedTask(await h.store.getTask(h.task().id as string) as never);
+
+    expect(recovered).toBe(false);
+    expect(h.executeWorkflowGraph).not.toHaveBeenCalled();
   });
 
   it("resets loop state when completed recovery hands the card to review", async () => {

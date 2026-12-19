@@ -231,7 +231,8 @@ export async function recoverCompletedTask(
           const loopSignature = buildCompletedRecoveryLoopSignature(loopSnapshot);
           const failedNode = loopSnapshot.error?.match(/at node '([^']+)'/)?.[1];
           const terminalError = `COMPLETED_RECOVERY_LOOP_EXHAUSTED: completed-task recovery re-entered the workflow graph ${MAX_COMPLETED_RECOVERY_REENTRIES} times with no forward progress${failedNode ? ` at node '${failedNode}'` : ""}. No further automatic recovery will run; resolve the branch/base conflict or stale work, then retry the task.`;
-          const streakTask = await deps.store.updateTaskAtomic(task.id, (current) => {
+          let streakDecision: "counted" | "parked" | null = null;
+          await deps.store.updateTaskAtomic(task.id, (current) => {
             if (
               !current
               || current.deletedAt
@@ -244,6 +245,7 @@ export async function recoverCompletedTask(
               ? (current.completedRecoveryLoopCount ?? 0) + 1
               : 1;
             if (nextLoopCount > MAX_COMPLETED_RECOVERY_REENTRIES) {
+              streakDecision = "parked";
               return {
                 status: "failed",
                 error: terminalError,
@@ -253,29 +255,24 @@ export async function recoverCompletedTask(
                 completedRecoveryLoopSignature: loopSignature,
               };
             }
+            streakDecision = "counted";
             return {
               completedRecoveryLoopCount: nextLoopCount,
               completedRecoveryLoopSignature: loopSignature,
             };
           }, deps.getRunContextFor(task.id));
-          if (streakTask.completedRecoveryLoopSignature !== loopSignature) {
+          if (streakDecision === null) {
             executorLog.debug(`${task.id}: skipping completed-recovery graph re-entry — task changed during recovery`);
             return false;
           }
-          if (streakTask.paused === true || streakTask.userPaused === true) {
-            if (
-              streakTask.pausedReason === COMPLETED_RECOVERY_LOOP_PAUSE_REASON
-              && typeof streakTask.error === "string"
-              && streakTask.error.startsWith("COMPLETED_RECOVERY_LOOP_EXHAUSTED:")
-            ) {
-              await deps.store.logEntry(
-                task.id,
-                terminalError,
-                loopSnapshot.error ?? undefined,
-                deps.getRunContextFor(task.id),
-              ).catch(() => undefined);
-              executorLog.warn(`${task.id}: ${terminalError}`);
-            }
+          if (streakDecision === "parked") {
+            await deps.store.logEntry(
+              task.id,
+              terminalError,
+              loopSnapshot.error ?? undefined,
+              deps.getRunContextFor(task.id),
+            ).catch(() => undefined);
+            executorLog.warn(`${task.id}: ${terminalError}`);
             return false;
           }
           /*
