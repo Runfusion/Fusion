@@ -1355,12 +1355,14 @@ export class Scheduler {
         }
       } else if (to === parked.review || parked.terminal.has(to)) {
         this.recentEngineTodoRequeues.delete(task.id);
-        if (task.dispatchStormCount != null || task.lastDispatchAt != null || task.executeRequeueLoopCount != null || task.executeRequeueLoopSignature != null) {
+        if (task.dispatchStormCount != null || task.lastDispatchAt != null || task.executeRequeueLoopCount != null || task.executeRequeueLoopSignature != null || task.completedRecoveryLoopCount != null || task.completedRecoveryLoopSignature != null) {
           void this.store.updateTask(task.id, {
             dispatchStormCount: null,
             lastDispatchAt: null,
             executeRequeueLoopCount: null,
             executeRequeueLoopSignature: null,
+            completedRecoveryLoopCount: null,
+            completedRecoveryLoopSignature: null,
           }).catch((error) => {
             schedulerLog.warn(`Failed to reset dispatch oscillation state for ${task.id} on move to ${to}: ${error instanceof Error ? error.message : String(error)}`);
           });
@@ -1596,12 +1598,14 @@ export class Scheduler {
       } else if (this.pausedTaskIds.has(task.id)) {
         // Task was paused, now unpaused — trigger scheduling
         this.pausedTaskIds.delete(task.id);
-        if (task.userPaused === false && (task.dispatchStormCount != null || task.lastDispatchAt != null || task.executeRequeueLoopCount != null || task.executeRequeueLoopSignature != null)) {
+        if (task.userPaused === false && (task.dispatchStormCount != null || task.lastDispatchAt != null || task.executeRequeueLoopCount != null || task.executeRequeueLoopSignature != null || task.completedRecoveryLoopCount != null || task.completedRecoveryLoopSignature != null)) {
           void this.store.updateTask(task.id, {
             dispatchStormCount: null,
             lastDispatchAt: null,
             executeRequeueLoopCount: null,
             executeRequeueLoopSignature: null,
+            completedRecoveryLoopCount: null,
+            completedRecoveryLoopSignature: null,
           }).catch((error) => {
             schedulerLog.warn(`Failed to reset dispatch oscillation state for ${task.id} on unpause: ${error instanceof Error ? error.message : String(error)}`);
           });

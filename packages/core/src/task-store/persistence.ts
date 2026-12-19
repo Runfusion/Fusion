@@ -65,6 +65,8 @@ export interface TaskRow {
   resumeLimboStepSignature: string | null;
   executeRequeueLoopCount: number | null;
   executeRequeueLoopSignature: string | null;
+  completedRecoveryLoopCount: number | null;
+  completedRecoveryLoopSignature: string | null;
   postReviewFixCount: number | null;
   planReviewReplanCount: number | null;
   recoveryRetryCount: number | null;
@@ -319,6 +321,8 @@ export const TASK_COLUMN_DESCRIPTORS: TaskColumnDescriptor[] = [
   // FNXC:WorkflowLifecycle 2026-07-12 (merge port from main): FN-7863 progress-anchored execute self-requeue streak.
   defineTaskColumn("executeRequeueLoopCount", (task) => task.executeRequeueLoopCount ?? 0),
   defineTaskColumn("executeRequeueLoopSignature", (task) => task.executeRequeueLoopSignature ?? null),
+  defineTaskColumn("completedRecoveryLoopCount", (task) => task.completedRecoveryLoopCount ?? 0),
+  defineTaskColumn("completedRecoveryLoopSignature", (task) => task.completedRecoveryLoopSignature ?? null),
   defineTaskColumn("postReviewFixCount", (task) => task.postReviewFixCount ?? 0),
   defineTaskColumn("planReviewReplanCount", (task) => task.planReviewReplanCount ?? 0),
   defineTaskColumn("recoveryRetryCount", (task) => task.recoveryRetryCount ?? null),

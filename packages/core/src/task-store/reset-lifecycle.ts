@@ -110,6 +110,8 @@ export function buildResetTask(
     resumeLimboCount: 0,
     executeRequeueLoopCount: 0,
     executeRequeueLoopSignature: undefined,
+    completedRecoveryLoopCount: 0,
+    completedRecoveryLoopSignature: undefined,
     graphResumeRetryCount: 0,
     consecutiveToolFailureRetryCount: 0,
     executorEscalationAttempted: false,

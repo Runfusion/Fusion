@@ -8,6 +8,7 @@ export const MANUAL_RETRY_RESET_COUNTER_KEYS = [
   "stuckKillCount",
   "resumeLimboCount",
   "executeRequeueLoopCount",
+  "completedRecoveryLoopCount",
   "graphResumeRetryCount",
   "consecutiveToolFailureRetryCount",
   "recoveryRetryCount",
@@ -75,6 +76,7 @@ export function buildManualRetryResetPatch(options?: { resetMergeRetries?: boole
     nextRecoveryAt: null as unknown as Task["nextRecoveryAt"],
     sessionContentionWaitReason: null as unknown as Task["sessionContentionWaitReason"],
     executorEscalationAttempted: false,
+    completedRecoveryLoopSignature: null as unknown as Task["completedRecoveryLoopSignature"],
     toolFailureDetectorLogCursor: null,
     toolFailureRetryExhaustedAuditEmitted: false,
     // FNXC:Lifecycle 2026-07-16-21:40:

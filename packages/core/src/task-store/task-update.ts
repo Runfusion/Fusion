@@ -881,6 +881,16 @@ export async function updateTaskUnlockedImpl(store: TaskStore, id: string, updat
       } else if (updates.executeRequeueLoopSignature !== undefined) {
         task.executeRequeueLoopSignature = updates.executeRequeueLoopSignature;
       }
+      if (updates.completedRecoveryLoopCount === null) {
+        task.completedRecoveryLoopCount = undefined;
+      } else if (updates.completedRecoveryLoopCount !== undefined) {
+        task.completedRecoveryLoopCount = updates.completedRecoveryLoopCount;
+      }
+      if (updates.completedRecoveryLoopSignature === null) {
+        task.completedRecoveryLoopSignature = undefined;
+      } else if (updates.completedRecoveryLoopSignature !== undefined) {
+        task.completedRecoveryLoopSignature = updates.completedRecoveryLoopSignature;
+      }
       if (updates.postReviewFixCount === null) {
         task.postReviewFixCount = undefined;
       } else if (updates.postReviewFixCount !== undefined) {

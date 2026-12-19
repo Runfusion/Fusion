@@ -167,6 +167,9 @@ export const EXPECTED_PROJECT_COLUMNS: ReadonlyArray<{ schema?: string; table: s
   // FNXC:WorkflowLifecycle 2026-07-12: FN-7863 execute self-requeue streak (merge port).
   { table: "tasks", column: "execute_requeue_loop_count", type: "integer" },
   { table: "tasks", column: "execute_requeue_loop_signature", type: "text" },
+  // FNXC:CompletedRecoveryLoop 2026-12-19-02:20: bounded completed-task recovery re-entry streak.
+  { table: "tasks", column: "completed_recovery_loop_count", type: "integer" },
+  { table: "tasks", column: "completed_recovery_loop_signature", type: "text" },
   // FNXC:PlanReviewReplan 2026-07-13: bounded triage Plan Review REVISE replan counter.
   // Additive column not present in the baseline snapshot, so existing embedded-PG
   // databases must self-heal it via ALTER TABLE ADD COLUMN IF NOT EXISTS on boot.
