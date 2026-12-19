@@ -1598,14 +1598,21 @@ export class Scheduler {
       } else if (this.pausedTaskIds.has(task.id)) {
         // Task was paused, now unpaused — trigger scheduling
         this.pausedTaskIds.delete(task.id);
-        if (task.userPaused === false && (task.dispatchStormCount != null || task.lastDispatchAt != null || task.executeRequeueLoopCount != null || task.executeRequeueLoopSignature != null || task.completedRecoveryLoopCount != null || task.completedRecoveryLoopSignature != null)) {
+        const resetDispatchOscillation = task.userPaused === false
+          && (task.dispatchStormCount != null || task.lastDispatchAt != null || task.executeRequeueLoopCount != null || task.executeRequeueLoopSignature != null);
+        const resetCompletedRecoveryLoop = task.completedRecoveryLoopCount != null || task.completedRecoveryLoopSignature != null;
+        if (resetDispatchOscillation || resetCompletedRecoveryLoop) {
           void this.store.updateTask(task.id, {
-            dispatchStormCount: null,
-            lastDispatchAt: null,
-            executeRequeueLoopCount: null,
-            executeRequeueLoopSignature: null,
-            completedRecoveryLoopCount: null,
-            completedRecoveryLoopSignature: null,
+            ...(resetDispatchOscillation ? {
+              dispatchStormCount: null,
+              lastDispatchAt: null,
+              executeRequeueLoopCount: null,
+              executeRequeueLoopSignature: null,
+            } : {}),
+            ...(resetCompletedRecoveryLoop ? {
+              completedRecoveryLoopCount: null,
+              completedRecoveryLoopSignature: null,
+            } : {}),
           }).catch((error) => {
             schedulerLog.warn(`Failed to reset dispatch oscillation state for ${task.id} on unpause: ${error instanceof Error ? error.message : String(error)}`);
           });

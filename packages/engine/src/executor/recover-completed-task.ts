@@ -224,33 +224,55 @@ export async function recoverCompletedTask(
           */
           const loopSnapshot = liveForCompletenessCheck ?? task;
           const loopSignature = buildCompletedRecoveryLoopSignature(loopSnapshot);
-          const priorLoopSignature = loopSnapshot.completedRecoveryLoopSignature;
-          const priorLoopCount = loopSnapshot.completedRecoveryLoopCount ?? 0;
-          const nextLoopCount = priorLoopSignature === loopSignature ? priorLoopCount + 1 : 1;
-          if (nextLoopCount > MAX_COMPLETED_RECOVERY_REENTRIES) {
-            const failedNode = loopSnapshot.error?.match(/at node '([^']+)'/)?.[1];
-            const terminalError = `COMPLETED_RECOVERY_LOOP_EXHAUSTED: completed-task recovery re-entered the workflow graph ${MAX_COMPLETED_RECOVERY_REENTRIES} times with no forward progress${failedNode ? ` at node '${failedNode}'` : ""}. No further automatic recovery will run; resolve the branch/base conflict or stale work, then retry the task.`;
-            await deps.store.updateTask(task.id, {
-              status: "failed",
-              error: terminalError,
-              paused: true,
-              pausedReason: COMPLETED_RECOVERY_LOOP_PAUSE_REASON,
+          const failedNode = loopSnapshot.error?.match(/at node '([^']+)'/)?.[1];
+          const terminalError = `COMPLETED_RECOVERY_LOOP_EXHAUSTED: completed-task recovery re-entered the workflow graph ${MAX_COMPLETED_RECOVERY_REENTRIES} times with no forward progress${failedNode ? ` at node '${failedNode}'` : ""}. No further automatic recovery will run; resolve the branch/base conflict or stale work, then retry the task.`;
+          const streakTask = await deps.store.updateTaskAtomic(task.id, (current) => {
+            if (
+              !current
+              || current.deletedAt
+              || current.paused === true
+              || current.userPaused === true
+              || current.column !== loopSnapshot.column
+              || buildCompletedRecoveryLoopSignature(current) !== loopSignature
+            ) return null;
+            const nextLoopCount = current.completedRecoveryLoopSignature === loopSignature
+              ? (current.completedRecoveryLoopCount ?? 0) + 1
+              : 1;
+            if (nextLoopCount > MAX_COMPLETED_RECOVERY_REENTRIES) {
+              return {
+                status: "failed",
+                error: terminalError,
+                paused: true,
+                pausedReason: COMPLETED_RECOVERY_LOOP_PAUSE_REASON,
+                completedRecoveryLoopCount: nextLoopCount,
+                completedRecoveryLoopSignature: loopSignature,
+              };
+            }
+            return {
               completedRecoveryLoopCount: nextLoopCount,
               completedRecoveryLoopSignature: loopSignature,
-            }, deps.getRunContextFor(task.id));
-            await deps.store.logEntry(
-              task.id,
-              terminalError,
-              loopSnapshot.error ?? undefined,
-              deps.getRunContextFor(task.id),
-            ).catch(() => undefined);
-            executorLog.warn(`${task.id}: ${terminalError}`);
+            };
+          }, deps.getRunContextFor(task.id));
+          if (streakTask.completedRecoveryLoopSignature !== loopSignature) {
+            executorLog.debug(`${task.id}: skipping completed-recovery graph re-entry — task changed during recovery`);
             return false;
           }
-          await deps.store.updateTask(task.id, {
-            completedRecoveryLoopCount: nextLoopCount,
-            completedRecoveryLoopSignature: loopSignature,
-          }, deps.getRunContextFor(task.id));
+          if (streakTask.paused === true || streakTask.userPaused === true) {
+            if (
+              streakTask.pausedReason === COMPLETED_RECOVERY_LOOP_PAUSE_REASON
+              && typeof streakTask.error === "string"
+              && streakTask.error.startsWith("COMPLETED_RECOVERY_LOOP_EXHAUSTED:")
+            ) {
+              await deps.store.logEntry(
+                task.id,
+                terminalError,
+                loopSnapshot.error ?? undefined,
+                deps.getRunContextFor(task.id),
+              ).catch(() => undefined);
+              executorLog.warn(`${task.id}: ${terminalError}`);
+            }
+            return false;
+          }
           /*
           FNXC:WorkflowExecution 2026-06-25-00:00:
           U4 (KTD-2) watchdog re-entry. The legacy `runWorkflowSteps` recovery path

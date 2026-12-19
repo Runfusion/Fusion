@@ -121,6 +121,7 @@ import {
   PULL_REQUEST_READINESS_VERSION,
   RECOVERY_DISPOSITION_VERSION,
   FILE_SCOPE_LEASE_RELEASE_VERSION,
+  COMPLETED_RECOVERY_LOOP_VERSION,
 } from "../../postgres/schema-applier.js";
 import { ProjectPartitionRekeyError, rekeyFallbackProjectPartition } from "../../postgres/migration-stamping.js";
 import type { PluginSchemaInitHook } from "../../postgres/plugin-schema-hook.js";
@@ -180,11 +181,13 @@ describe("schema-applier: immutable migration identities", () => {
     expect(PULL_REQUEST_READINESS_VERSION).toBe("0087");
     expect(RECOVERY_DISPOSITION_VERSION).toBe("0088");
     expect(FILE_SCOPE_LEASE_RELEASE_VERSION).toBe("0089");
+    expect(COMPLETED_RECOVERY_LOOP_VERSION).toBe("0090");
     expect(Number(PULL_REQUEST_READINESS_VERSION)).toBeGreaterThan(Number(STALE_REVIEW_CALLBACK_WAIVER_RECEIPTS_VERSION));
     expect(Number(RECOVERY_DISPOSITION_VERSION)).toBeGreaterThan(Number(PULL_REQUEST_READINESS_VERSION));
     expect(Number(FILE_SCOPE_LEASE_RELEASE_VERSION)).toBeGreaterThan(Number(RECOVERY_DISPOSITION_VERSION));
-    expect(Number(SCHEMA_BASELINE_VERSION)).toBeGreaterThanOrEqual(Number(FILE_SCOPE_LEASE_RELEASE_VERSION));
-    expect(SCHEMA_BASELINE_VERSION).toBe("0089");
+    expect(Number(COMPLETED_RECOVERY_LOOP_VERSION)).toBeGreaterThan(Number(FILE_SCOPE_LEASE_RELEASE_VERSION));
+    expect(Number(SCHEMA_BASELINE_VERSION)).toBeGreaterThanOrEqual(Number(COMPLETED_RECOVERY_LOOP_VERSION));
+    expect(SCHEMA_BASELINE_VERSION).toBe("0090");
   });
 
   it("keeps monitor and approval isolation assigned to version 0003", () => {
@@ -2069,6 +2072,7 @@ pgDescribe("schema-applier: automation project-isolation upgrade", () => {
       PULL_REQUEST_READINESS_VERSION,
       RECOVERY_DISPOSITION_VERSION,
       FILE_SCOPE_LEASE_RELEASE_VERSION,
+      COMPLETED_RECOVERY_LOOP_VERSION,
     ]);
     const readinessMarkerCount = (await ctx.db.execute(sql`
       SELECT count(*)::int AS count
@@ -2237,6 +2241,7 @@ pgDescribe("schema-applier: automation project-isolation upgrade", () => {
       PULL_REQUEST_READINESS_VERSION,
       RECOVERY_DISPOSITION_VERSION,
       FILE_SCOPE_LEASE_RELEASE_VERSION,
+      COMPLETED_RECOVERY_LOOP_VERSION,
     ]);
   });
 
@@ -2475,6 +2480,7 @@ pgDescribe("schema-applier: automation project-isolation upgrade", () => {
       PULL_REQUEST_READINESS_VERSION,
       RECOVERY_DISPOSITION_VERSION,
       FILE_SCOPE_LEASE_RELEASE_VERSION,
+      COMPLETED_RECOVERY_LOOP_VERSION,
     ]);
   });
 
@@ -2594,6 +2600,7 @@ pgDescribe("schema-applier: automation project-isolation upgrade", () => {
       PULL_REQUEST_READINESS_VERSION,
       RECOVERY_DISPOSITION_VERSION,
       FILE_SCOPE_LEASE_RELEASE_VERSION,
+      COMPLETED_RECOVERY_LOOP_VERSION,
     ]);
   });
 
@@ -2713,6 +2720,7 @@ pgDescribe("schema-applier: automation project-isolation upgrade", () => {
       PULL_REQUEST_READINESS_VERSION,
       RECOVERY_DISPOSITION_VERSION,
       FILE_SCOPE_LEASE_RELEASE_VERSION,
+      COMPLETED_RECOVERY_LOOP_VERSION,
     ]);
   });
 });

@@ -61,6 +61,14 @@ function harness(taskOverrides: Record<string, unknown> = {}) {
     task = { ...task, ...updates };
     return task;
   });
+  store.updateTaskAtomic = vi.fn(async (
+    _id: string,
+    updater: (current: Record<string, unknown>) => Record<string, unknown> | null | Promise<Record<string, unknown> | null>,
+  ) => {
+    const patch = await updater({ ...task });
+    if (patch) task = { ...task, ...patch };
+    return { ...task };
+  });
   store.moveTask.mockImplementation(async (_id: string, to: string) => {
     task = { ...task, column: to };
     return { ...task };
@@ -127,14 +135,25 @@ describe("completed-task recovery loop guard", () => {
     expect(logged).toBe(true);
   });
 
-  it("resets the streak when the failure signature changes", async () => {
+  it.each([
+    ["failure error", (task: Record<string, unknown>) => { task.error = "Workflow graph terminated with failure at node 'script-gate'"; }],
+    ["step statuses", (task: Record<string, unknown>) => {
+      task.steps = [{ name: "Implement", status: "done" }, { name: "Follow-up", status: "skipped" }];
+    }],
+    ["workflow step results", (task: Record<string, unknown>) => {
+      task.workflowStepResults = [
+        { workflowStepId: "plan-review", workflowStepName: "Plan Review", phase: "pre-merge", status: "passed", verdict: "APPROVE", reviewKind: "plan" },
+      ];
+    }],
+    ["IR pin node", (task: Record<string, unknown>) => { task.workflowIrPinNodeId = "script-gate"; }],
+  ])("resets the streak when %s changes", async (_label, mutate) => {
     const h = harness();
     await h.executor.recoverCompletedTask(await h.store.getTask(h.task().id as string) as never);
     await h.executor.recoverCompletedTask(await h.store.getTask(h.task().id as string) as never);
     expect(h.executeWorkflowGraph).toHaveBeenCalledTimes(2);
     expect(h.task().completedRecoveryLoopCount).toBe(2);
 
-    h.setGraphError("Workflow graph terminated with failure at node 'script-gate'");
+    mutate(h.task());
     const recovered = await h.executor.recoverCompletedTask(await h.store.getTask(h.task().id as string) as never);
 
     expect(recovered).toBe(true);
