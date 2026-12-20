@@ -175,6 +175,9 @@ describe("runAiMerge empty-agent-noop guard (F21)", () => {
   it("treats a binary merge conflict as unresolved work, not an empty branch", async () => {
     const { dir } = initRepoWithBranch();
     git(dir, ["checkout", "-q", "fusion/fn-1"]);
+    // Remove the fixture's unrelated feature.txt so only the conflicted binary decides the
+    // merged tree; otherwise a tree difference from feature.txt would mask the conflict.
+    rmSync(join(dir, "feature.txt"));
     writeFileSync(join(dir, "bin.dat"), Buffer.from([0, 1, 2, 3, 10]));
     git(dir, ["add", "-A"]);
     git(dir, ["commit", "-q", "-m", "branch binary change"]);
