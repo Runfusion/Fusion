@@ -172,6 +172,29 @@ describe("runAiMerge empty-agent-noop guard (F21)", () => {
     expect(git(dir, ["rev-parse", "main"])).toBe(mainBefore);
   });
 
+  it("treats a binary merge conflict as unresolved work, not an empty branch", async () => {
+    const { dir } = initRepoWithBranch();
+    git(dir, ["checkout", "-q", "fusion/fn-1"]);
+    writeFileSync(join(dir, "bin.dat"), Buffer.from([0, 1, 2, 3, 10]));
+    git(dir, ["add", "-A"]);
+    git(dir, ["commit", "-q", "-m", "branch binary change"]);
+    git(dir, ["checkout", "-q", "main"]);
+    writeFileSync(join(dir, "bin.dat"), Buffer.from([0, 9, 9, 9, 10]));
+    git(dir, ["add", "-A"]);
+    git(dir, ["commit", "-q", "-m", "main binary change"]);
+    const { store, task } = makeStore(dir);
+    const mainBefore = git(dir, ["rev-parse", "main"]);
+
+    await expect(runAiMerge(store, dir, "FN-1", { manual: true }, {
+      mergeAgent: vi.fn(async () => { /* nothing lands */ }),
+      reviewAgent: vi.fn(async () => "REVIEW_VERDICT: approve"),
+    })).rejects.toThrow(/without creating the squash commit/i);
+
+    expect(git(dir, ["rev-parse", "main"])).toBe(mainBefore);
+    expect(task.status).not.toBe("failed");
+    expect(task.error ?? "").not.toContain("no net changes");
+  });
+
   it("still blocks a net-zero reverted branch with no landed proof as operator review required", async () => {
     const { dir } = initRepoWithBranch();
     git(dir, ["checkout", "-q", "fusion/fn-1"]);

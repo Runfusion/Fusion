@@ -3458,10 +3458,9 @@ async function branchMergeWouldChangeTip(tipSha: string, branch: string, cwd: st
   let mergedTree = "";
   try {
     mergedTree = (await git(["merge-tree", "--write-tree", "--no-messages", tipSha, branch], cwd)).split(/\r?\n/)[0]?.trim() ?? "";
-  } catch (err) {
-    // merge-tree exits non-zero on conflicts while still printing the conflicted tree OID.
-    const stdout = String((err as { stdout?: unknown }).stdout ?? "");
-    mergedTree = stdout.split(/\r?\n/)[0]?.trim() ?? "";
+  } catch {
+    // A merge-tree conflict exit leaves unresolved work in the result tree; never treat it as empty.
+    return true;
   }
   if (!/^[0-9a-f]{40,64}$/i.test(mergedTree)) return true;
   const tipTree = await git(["rev-parse", `${tipSha}^{tree}`], cwd).catch(() => "");
