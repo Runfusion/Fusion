@@ -3442,6 +3442,31 @@ async function finalizeWorkspaceTask(
   return true;
 }
 
+/*
+FNXC:MergeEmptyProof 2026-12-20-04:55:
+F21: an unchanged clean-room HEAD after the merge agent is NOT proof that the task branch is
+empty. The zero-commits-ahead short-circuit in landOneRepo already handles genuinely empty
+branches; this lane is reached with commits ahead, and a transient or failed agent pass can
+return without creating the squash commit. Ask git whether merging the branch into tipSha would
+change tipSha's tree: only then may an unchanged HEAD become the empty-merge outcome. When the
+branch still carries changes, the pass is retried and finally fails with a merge error instead of
+parking the card failed as "branch had no net changes".
+*/
+const MAX_MERGE_AGENT_NO_COMMIT_RETRIES = 1;
+
+async function branchMergeWouldChangeTip(tipSha: string, branch: string, cwd: string): Promise<boolean> {
+  let mergedTree = "";
+  try {
+    mergedTree = (await git(["merge-tree", "--write-tree", "--no-messages", tipSha, branch], cwd)).split(/\r?\n/)[0]?.trim() ?? "";
+  } catch {
+    // A merge-tree conflict exit leaves unresolved work in the result tree; never treat it as empty.
+    return true;
+  }
+  if (!/^[0-9a-f]{40,64}$/i.test(mergedTree)) return true;
+  const tipTree = await git(["rev-parse", `${tipSha}^{tree}`], cwd).catch(() => "");
+  return tipTree.length === 0 || mergedTree !== tipTree;
+}
+
 async function mergeAndReview(input: {
   mergeRoot: string; branch: string; integrationBranch: string; tipSha: string; taskTitle?: string;
   includeTaskId: boolean; trailers: string[]; taskId: string; maxPasses: number;
@@ -3458,6 +3483,7 @@ async function mergeAndReview(input: {
     state = { sourceSha, integrationTipSha: tipSha, findings: legacy.map((text, index) => ({ id: `legacy-${index + 1}`, text, disposition: "pending" as const })), consecutiveCleanApprovals: 0, correctivePasses: 0 };
   }
   let needsMerge = !state.candidateSha;
+  let mergeAgentNoCommitRetries = 0;
   let persistedState = current?.aiMergeReviewReconciliation;
   const sameState = (left: Task["aiMergeReviewReconciliation"], right: Task["aiMergeReviewReconciliation"]): boolean => JSON.stringify(left) === JSON.stringify(right);
   const persistState = async (expected: Task["aiMergeReviewReconciliation"], next: NonNullable<Task["aiMergeReviewReconciliation"]>): Promise<void> => {
@@ -3501,8 +3527,19 @@ async function mergeAndReview(input: {
       }
       const task = await store.getTask(taskId);
       await mergeAgent(mergeRoot, buildMergePrompt({ taskId, branch, integrationBranch, tipSha, taskTitle, includeTaskId, trailers, correctiveReasons: actionable.map((finding) => `[${finding.id}] ${finding.text}`), userComments: selectUserCommentsForAgentContext(task) }));
+      throwIfAborted(signal, taskId);
       let candidateSha = await git(["rev-parse", "HEAD"], mergeRoot);
-      if (candidateSha === tipSha && state.findings.length === 0) return { squashSha: null, priorReasons: [] };
+      if (candidateSha === tipSha) {
+        if (await branchMergeWouldChangeTip(tipSha, branch, mergeRoot)) {
+          if (mergeAgentNoCommitRetries < MAX_MERGE_AGENT_NO_COMMIT_RETRIES) {
+            mergeAgentNoCommitRetries += 1;
+            await log(`AI merge: ${branch} still has changes vs ${integrationBranch} but the merge agent left HEAD at ${short(tipSha)} without a squash commit — retrying the merge pass (${mergeAgentNoCommitRetries}/${MAX_MERGE_AGENT_NO_COMMIT_RETRIES})`);
+            continue;
+          }
+          throw new Error(`AI merge for ${taskId}: merge agent left HEAD at ${short(tipSha)} without creating the squash commit although ${branch} still has changes vs ${integrationBranch}`);
+        }
+        if (state.findings.length === 0) return { squashSha: null, priorReasons: [] };
+      }
       if (candidateSha !== tipSha) { await ensureCommitTaskMetadata(mergeRoot, taskId, includeTaskId, trailers); candidateSha = await git(["rev-parse", "HEAD"], mergeRoot); }
       state = { ...state, candidateSha, candidateTreeSha: await git(["rev-parse", `${candidateSha}^{tree}`], mergeRoot), consecutiveCleanApprovals: 0 };
       await persistState(persistedState, state);
@@ -3511,7 +3548,7 @@ async function mergeAndReview(input: {
     const candidateSha: string = state.candidateSha!;
     await assertCurrentEpisodeIdentity();
     await setStatus("reviewing");
-    const diffStat = await git(["diff", "--stat", `${tipSha}..${candidateSha}`], mergeRoot);
+    const diffStat = await git(["diff", "--stat", tipSha, candidateSha], mergeRoot);
     const task = await store.getTask(taskId);
     const activePriorFindings = state.findings.filter((finding) => finding.disposition === "pending" || finding.disposition === "still-present");
     const verdict = parseReviewVerdict(await reviewAgent(mergeRoot, buildReviewPrompt({ taskId, branch, integrationBranch, tipSha, squashSha: candidateSha, diffStat, priorReasons: activePriorFindings.map((finding) => finding.text), priorFindings: activePriorFindings.map((finding) => ({ id: finding.id, text: finding.text })), userComments: selectUserCommentsForAgentContext(task) })));
