@@ -6271,8 +6271,12 @@ async function pullWithRebaseAndResolveConflicts(
 
         try {
           throwIfAborted(options?.signal, taskId);
-          await execAsync("GIT_EDITOR=true git rebase --continue", {
+          // FNXC:WindowsGit 2026-12-22-10:30: pass GIT_EDITOR through the child env instead of a
+          // POSIX `VAR=value cmd` prefix, which cmd.exe rejects with "'GIT_EDITOR' is not
+          // recognized as an internal or external command".
+          await execAsync("git rebase --continue", {
             cwd: rootDir,
+            env: { ...process.env, GIT_EDITOR: "true" },
             timeout: PULL_REBASE_TIMEOUT_MS,
             maxBuffer: VERIFICATION_COMMAND_MAX_BUFFER,
             encoding: "utf-8",
