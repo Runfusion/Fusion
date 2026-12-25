@@ -52,7 +52,7 @@ vi.mock("node:child_process", async () => {
   const execFn: any = vi.fn((cmd: any, opts: any, cb: any) => {
     const callback = typeof opts === "function" ? opts : cb;
     try {
-      const out = execSyncFn(cmd, { stdio: ["pipe", "pipe", "pipe"] });
+      const out = execSyncFn(cmd, { stdio: ["pipe", "pipe", "pipe"], ...(opts && typeof opts === "object" ? opts : {}) });
       const stdout = out === undefined ? "" : out.toString();
       if (typeof callback === "function") callback(null, stdout, "");
     } catch (err: any) {
@@ -814,7 +814,7 @@ describe("push-after-merge", () => {
         err.status = 128;
         throw err;
       }
-      if (cmdStr.startsWith("GIT_EDITOR=true git rebase --continue")) {
+      if (cmdStr === "git rebase --continue") {
         rebaseInProgress = false;
         return Buffer.from("");
       }
@@ -836,9 +836,12 @@ describe("push-after-merge", () => {
     expect(
       mockedExecSync.mock.calls.some((call) => String(call[0]).includes("checkout --ours") && String(call[0]).includes("pnpm-lock.yaml")),
     ).toBe(true);
+    const continueCall = mockedExecSync.mock.calls.find((call) => String(call[0]) === "git rebase --continue");
+    expect(continueCall).toBeDefined();
+    expect(continueCall?.[1]?.env?.GIT_EDITOR).toBe("true");
     expect(
-      mockedExecSync.mock.calls.some((call) => String(call[0]).startsWith("GIT_EDITOR=true git rebase --continue")),
-    ).toBe(true);
+      mockedExecSync.mock.calls.some((call) => String(call[0]).includes("GIT_EDITOR=")),
+    ).toBe(false);
   });
 
   it("uses AI to resolve complex rebase conflicts", async () => {
@@ -879,7 +882,7 @@ describe("push-after-merge", () => {
         err.status = 128;
         throw err;
       }
-      if (cmdStr.startsWith("GIT_EDITOR=true git rebase --continue")) {
+      if (cmdStr === "git rebase --continue") {
         rebaseInProgress = false;
         return Buffer.from("");
       }
