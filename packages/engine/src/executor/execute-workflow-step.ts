@@ -1406,13 +1406,14 @@ CRITICAL SCOPING RULES — read before doing anything else:
               amendsReviewedTip,
               fingerprintProbeAvailable: true,
             });
-            if (decision.recapture) {
+            if (decision.recapture && currentHeadSha) {
               // A post-review fingerprint is evidence only: an unreadable probe must preserve the
               // already-recorded approval identity rather than converting a completed review to failure.
+              // Pin the probe to the captured HEAD so the recorded SHA and fingerprint name one commit.
               try {
                 const recapturedFingerprint = workflowStepMetadata.reviewKind === "code"
-                  ? await computeCodeReviewInputFingerprint(worktreePath, baseRef)
-                  : await computeReviewDiffFingerprint(worktreePath, baseRef);
+                  ? await computeCodeReviewInputFingerprint(worktreePath, baseRef, currentHeadSha)
+                  : await computeReviewDiffFingerprint(worktreePath, baseRef, currentHeadSha);
                 const finalDecision = classifyReviewInlineFixRecapture({
                   verdict: effectiveVerdict,
                   reviewKind: workflowStepMetadata.reviewKind,
