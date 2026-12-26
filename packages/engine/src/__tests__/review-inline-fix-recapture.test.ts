@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 import { afterEach, describe, expect, it } from "vitest";
 import {
+  amendsReviewedTip,
   classifyReviewInlineFixRecapture,
   isFastForwardAdvance,
   readHeadSha,
@@ -38,6 +39,7 @@ const valid: ReviewInlineFixRecaptureInput = {
   baseRef: "base",
   fastForwardAdvance: true,
   baseIsAncestor: true,
+  amendsReviewedTip: true,
   fingerprintProbeAvailable: true,
 };
 
@@ -52,8 +54,11 @@ describe("review inline-fix recapture classifier", () => {
     ["rejects revision verdicts", { verdict: "REVISE" }, "not-approval-verdict", false],
     ["rejects plan approvals", { reviewKind: "plan" }, "plan-domain", false],
     ["requires all anchors", { baseRef: undefined }, "missing-anchor", false],
-    ["rejects rewritten history", { fastForwardAdvance: false }, "history-rewritten", false],
+    ["recaptures a review-window amend of the reviewed tip", { fastForwardAdvance: false, amendsReviewedTip: true }, "rewritten-in-review", true],
+    ["rejects a broader history rewrite", { fastForwardAdvance: false, amendsReviewedTip: false }, "history-rewritten", false],
+    ["fails closed on unavailable tip-amend evidence", { fastForwardAdvance: false, amendsReviewedTip: undefined }, "probe-unavailable", false],
     ["requires base ancestry", { baseIsAncestor: false }, "base-not-ancestor", false],
+    ["refuses a review-window rewrite off the task base", { fastForwardAdvance: false, baseIsAncestor: false }, "base-not-ancestor", false],
     ["fails closed on unavailable ancestry", { fastForwardAdvance: undefined }, "probe-unavailable", false],
     ["fails closed on unavailable fingerprinting", { fingerprintProbeAvailable: false }, "probe-unavailable", false],
   ] as const)("%s", (_name, override, reason, recapture) => {
@@ -72,5 +77,34 @@ describe("review inline-fix recapture classifier", () => {
     expect(await isFastForwardAdvance(directory, head, base)).toBe(false);
     expect(await isFastForwardAdvance(directory, "not-a-commit", head)).toBeUndefined();
     expect(await readHeadSha(join(directory, "missing"))).toBeUndefined();
+  });
+
+  it("proves a tip amend shares the reviewed commit's parents and rejects a rewrite from an earlier point", async () => {
+    const directory = await createRepository();
+    const root = await readHeadSha(directory);
+    await writeFile(join(directory, "file.txt"), "one\n");
+    await git(directory, ["add", "file.txt"]);
+    await git(directory, ["commit", "-m", "one"]);
+    const first = (await git(directory, ["rev-parse", "HEAD"])).stdout.trim();
+    await writeFile(join(directory, "file.txt"), "two\n");
+    await git(directory, ["add", "file.txt"]);
+    await git(directory, ["commit", "-m", "two"]);
+    const reviewed = (await git(directory, ["rev-parse", "HEAD"])).stdout.trim();
+
+    await writeFile(join(directory, "file.txt"), "two amended\n");
+    await git(directory, ["add", "file.txt"]);
+    await git(directory, ["commit", "--amend", "--no-edit"]);
+    const amended = (await git(directory, ["rev-parse", "HEAD"])).stdout.trim();
+    expect(await amendsReviewedTip(directory, reviewed, amended)).toBe(true);
+
+    await git(directory, ["reset", "--hard", root!]);
+    await writeFile(join(directory, "file.txt"), "replacement\n");
+    await git(directory, ["add", "file.txt"]);
+    await git(directory, ["commit", "-m", "replacement"]);
+    const rewritten = (await git(directory, ["rev-parse", "HEAD"])).stdout.trim();
+    expect(await amendsReviewedTip(directory, reviewed, rewritten)).toBe(false);
+    expect(await amendsReviewedTip(directory, "not-a-commit", amended)).toBeUndefined();
+    expect(await amendsReviewedTip(directory, root!, amended)).toBe(false);
+    expect(first).not.toBe(root);
   });
 });

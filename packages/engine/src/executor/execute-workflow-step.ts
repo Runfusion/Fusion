@@ -110,6 +110,7 @@ import {
   resolveContentReviewInputProof,
 } from "../worktree/review-diff-fingerprint.js";
 import {
+  amendsReviewedTip as probeReviewedTipAmend,
   classifyReviewInlineFixRecapture,
   isFastForwardAdvance,
   readHeadSha,
@@ -1379,15 +1380,21 @@ CRITICAL SCOPING RULES — read before doing anything else:
           /*
           FNXC:PreMergeApproval 2026-09-01-06:53:
           FN-9234 removes the inline-fix wedge where this lane approved the pre-fix diff while the
-          merge gate probes base..HEAD. Only this reviewing lane may re-bind after a proven
-          fast-forward because no other lane inspected its new content. REVISE retains the original
-          input identity because convergence compares the input each remediation round received.
+          merge gate probes base..HEAD. Only this reviewing lane re-binds its own row at session
+          completion: both a fast-forward inline fix and a review-window history rewrite (amend)
+          are part of the review, so the recorded commit and fingerprint follow the worktree HEAD
+          when the review completes. The task base must still be an ancestor. REVISE retains the
+          original input identity because convergence compares the input each remediation round
+          received.
           */
           if (isReviewTypeWorkflowStep && !isPlanReviewStep && !revisionRequested) {
             const priorReviewedCommitSha = reviewedCommitSha;
             const currentHeadSha = await readHeadSha(worktreePath);
             const fastForwardAdvance = await isFastForwardAdvance(worktreePath, priorReviewedCommitSha, currentHeadSha);
             const baseIsAncestor = await isFastForwardAdvance(worktreePath, baseRef, currentHeadSha);
+            const amendsReviewedTip = fastForwardAdvance === false
+              ? await probeReviewedTipAmend(worktreePath, priorReviewedCommitSha, currentHeadSha)
+              : undefined;
             const decision = classifyReviewInlineFixRecapture({
               verdict: effectiveVerdict,
               reviewKind: workflowStepMetadata.reviewKind,
@@ -1396,6 +1403,7 @@ CRITICAL SCOPING RULES — read before doing anything else:
               baseRef,
               fastForwardAdvance,
               baseIsAncestor,
+              amendsReviewedTip,
               fingerprintProbeAvailable: true,
             });
             if (decision.recapture) {
@@ -1413,13 +1421,14 @@ CRITICAL SCOPING RULES — read before doing anything else:
                   baseRef,
                   fastForwardAdvance,
                   baseIsAncestor,
+                  amendsReviewedTip,
                   fingerprintProbeAvailable: recapturedFingerprint !== undefined,
                 });
                 if (finalDecision.recapture && currentHeadSha) {
                   reviewInputFingerprint = recapturedFingerprint;
                   reviewedCommitSha = currentHeadSha;
                   const resolvedInReviewFindingCount = parsed.findings?.filter((finding) => finding.resolution === "resolved-in-review").length ?? 0;
-                  await deps.store.logEntry(task.id, `[pre-merge] ${workflowStep.name} re-captured its own review identity after fast-forward ${priorReviewedCommitSha?.slice(0, 7)} → ${currentHeadSha.slice(0, 7)} (${finalDecision.reason})`);
+                  await deps.store.logEntry(task.id, `[pre-merge] ${workflowStep.name} re-captured its own review identity after review-window head change ${priorReviewedCommitSha?.slice(0, 7)} → ${currentHeadSha.slice(0, 7)} (${finalDecision.reason})`);
                   const runContext = deps.getRunContextFor(task.id);
                   if (runContext) await emitBoundedRunAudit(deps.store, {
                     taskId: task.id,
